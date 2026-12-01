@@ -24,6 +24,9 @@ android {
         externalNativeBuild {
             cmake {
                 path file('src/main/cpp/CMakeLists.txt')
+                // Runner image ships SDK CMake 3.31.5 and 4.1.2 (not AGP's default
+                // 3.22.1), so request the one that is actually installed.
+                version '3.31.5'
             }
         }
     }

@@ -87,8 +87,18 @@ jobs:
           set -o pipefail
           gradle :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-assemble.log
 
-      # If the build fails, keep the full log as an artifact so the failure can be
-      # diagnosed from the Actions UI (logs API is not always reachable).
+      # If the build fails, keep the full log as an artifact AND echo the tail as
+      # ::error:: annotations (readable via the checks API, since the sandbox cannot
+      # download the raw job log).
+      - name: Dump gradle log tail as annotations on failure
+        if: failure()
+        run: |
+          tail -40 gradle-assemble.log \
+            | sed 's/%/%25/g; s/\r/%0D/g' \
+            | while IFS= read -r line; do
+                [ -n "$line" ] && echo "::error::$line"
+              done
+
       - name: Upload gradle log on failure
         if: failure()
         uses: actions/upload-artifact@v4
