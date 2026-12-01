@@ -31,3 +31,15 @@ saves/
 !/CMakeLists.txt
 /dist-linux/
 /build-harness/
+
+# Game disc images and recompilation output — the user's own dump is never
+# committed. Generated ppc/ lives outside git (build trees and CI artifacts
+# for the real engine are produced on the owner's machine / self-hosted runner).
+*.iso
+*.gcm
+*.ciso
+*.rvz
+*.gcz
+*.wbfs
+/disc/
+/ppc/

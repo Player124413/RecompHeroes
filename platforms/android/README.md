@@ -18,8 +18,10 @@
 
 1. **smoke-stub** — собирает нативный стаб обычным десктопным CMake/gcc и прогоняет
    self-test (`heroes_stub_test`). Без Android SDK, быстрый.
-2. **apk** — ставит JDK 17 + Android SDK (platform-34, build-tools 34.0.0, NDK r26b,
-   CMake 3.22.1), собирает `app-debug.apk` через Gradle 8.9 / AGP 8.5.2, прогоняет
+2. **apk** — ставит JDK 17 + находит предустановленный Android SDK (platform-34,
+   build-tools 34.0.0, NDK 27.3.13750724 — как на образе runner `ubuntu-24.04`;
+   `ndkVersion` зафиксирован в `app/build.gradle`), собирает `app-debug.apk`
+   через Gradle 8.9 / AGP 8.5.2 (CMake 3.31.5 из SDK), прогоняет
    юнит-тесты (`:app:testDebugUnitTest`, JUnit4) и проверяет APK:
    - `aapt2 dump badging` (package `com.recompheroes.sonic`, versionName, sdkVersion),
    - наличие `lib/x86_64/libheroes_stub.so` внутри APK,
@@ -32,8 +34,8 @@ arm64-вариант — отдельный шаблон на будущее.
 
 ## Сборка локально
 
-Требуется: JDK 17, Android SDK (platform-34, build-tools 34.0.0, NDK 26.1.10909125,
-CMake 3.22.1), Gradle 8.9 (или Android Studio Koala+).
+Требуется: JDK 17, Android SDK (platform-34, build-tools 34.0.0, NDK 27.3.13750724,
+CMake 3.31.5 из SDK), Gradle 8.9 (или Android Studio Koala+).
 
 ```
 cd platforms/android
@@ -57,6 +59,11 @@ cmake --build build-smoke
    `Java_com_recompheroes_sonic_NativeBridge_nativeStatus` или переписав JNI-мост.
 3. `NativeBridge.isNativeAvailable()` уже корректно деградирует, если нативная библиотека
    не загрузится (экран-стаб покажется вместо падения).
+4. Лаунчер уже умеет ключевое сюжетное действие рантайма: кнопка «Загрузить образ
+   диска (ISO/RVZ)…» открывает системный пикэр, сохраняет URI с persistable-
+   разрешением и показывает имя/размер файла. Образ никуда не выгружается — движок
+   будет читать его прямо с устройства. См. `docs/android_local_build.md` о локальной
+   сборке с реальным дампом (публичный CI намеренно stub-only).
 4. Релизная подпись: в `app/build.gradle` не прописана намеренно — keystore хранится
    вне репозитория; для релизного канала добавить `signingConfig` в release-вариант и
    соответствующие secrets в CI.
