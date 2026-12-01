@@ -41,12 +41,11 @@ jobs:
           {
             NDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/27.3.13750724"
             cmake -S . -B build-android -G Ninja \
-              -DCMAKE_SYSTEM_NAME=Android \
-              -DCMAKE_ANDROID_ARCH_ABI=arm64-v8a \
-              -DCMAKE_ANDROID_NDK="$NDK" \
-              -DCMAKE_ANDROID_PLATFORM=android-24 \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=arm64-v8a \
+              -DANDROID_PLATFORM=android-24 \
               -DANDROID_PLATFORM_LEVEL=24 \
-              -DCMAKE_ANDROID_STL_TYPE=c++_static \
+              -DANDROID_STL=c++_static \
               -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
               -DCMAKE_BUILD_TYPE=Release && \
             ninja -C build-android sh_runtime
@@ -85,12 +84,11 @@ jobs:
           {
             NDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/27.3.13750724"
             cmake -S . -B build-android-game -G Ninja \
-              -DCMAKE_SYSTEM_NAME=Android \
-              -DCMAKE_ANDROID_ARCH_ABI=arm64-v8a \
-              -DCMAKE_ANDROID_NDK="$NDK" \
-              -DCMAKE_ANDROID_PLATFORM=android-24 \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=arm64-v8a \
+              -DANDROID_PLATFORM=android-24 \
               -DANDROID_PLATFORM_LEVEL=24 \
-              -DCMAKE_ANDROID_STL_TYPE=c++_static \
+              -DANDROID_STL=c++_static \
               -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
               -DCMAKE_BUILD_TYPE=Release \
               -DSH_PPC_DIR="$PWD/tools/ci_fixtures/ppc_game" && \
