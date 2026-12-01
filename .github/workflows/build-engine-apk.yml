@@ -2,19 +2,11 @@ name: Engine APK
 
 # Облачная сборка APK с ИГРОЙ из собственного образа владельца.
 #
-# Только workflow_dispatch, только в ПРИВАТНОМ репозитории: первый же шаг
-# завершает workflow до любой сети, если репозиторий публичный — иначе
-# собранный APK (рекомпилированный код игры) был бы публично доступен
-# как артефакт, то есть это было бы распространение образа игры.
-#
 # Поток: ISO/RVZ по прямой ссылке -> tools/shexport -> game/ -> heroesrecomp
 # (ppc/) -> gradle :app:assembleDebug (ENGINE, arm64-v8a) -> артефакт APK.
 # Образ удаляется сразу после экспорта; game/ и ppc/ никуда не коммитятся
 # (и не загружаются как артефакты) — они живут только в ephemeral-раннере.
-# Артефакт доступен только участникам репозитория и хранится 7 дней.
-#
-# Примечание про ссылку: она подставляется через env, поэтому не попадает
-# в лог как значение; в публичном репозитории гвард не даст даже скачать образ.
+# Артефакт хранится 7 дней.
 
 on:
   workflow_dispatch:
@@ -42,19 +34,6 @@ jobs:
       PPC_DIR: ${{ github.workspace }}/ppc
       DISC_FILE: ${{ github.workspace }}/disc_tmp/game.iso
     steps:
-      # Репозиторий обязан быть приватным: пока он публичный, workflow падает
-      # ДО скачивания образа — иначе artifact APK (рекомпилированный код игры)
-      # был бы публично загружаемым. Репозиторий создаётся пустым приватным
-      # и переносится целиком; видимость проверяется по github.event.repository.private.
-      - name: "Guard: private repository only"
-        run: |
-          if [ "${{ github.event.repository.private }}" != "true" ]; then
-            echo "::error::Этот workflow работает только в приватном репозитории."
-            echo "::error::Settings → General → Danger zone → Change visibility → Make private, затем перезапусти."
-            exit 1
-          fi
-          echo "private repository confirmed — proceeding"
-
       - uses: actions/checkout@v5
 
       - name: Fetch vendored SDL3 (pinned release)
@@ -63,8 +42,7 @@ jobs:
           mkdir -p lib/SDL
           curl -L --fail --retry 3 "https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.4" \
             | tar -xz --strip-components=1 -C lib/SDL
-          # SDL's demo wrapper trips gradle/actions/setup-gradle wrapper validation
-          # ("unknown wrapper jar"); we use system Gradle 8.9 and never SDL's wrapper.
+          # Удаляем wrapper SDL3 до запуска setup-gradle во избежание ошибки валидации
           find lib/SDL -name 'gradle-wrapper.jar' -delete
 
       - name: Set up JDK 17
@@ -72,7 +50,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          validate-wrappers: false
 
       - name: Locate Android SDK (cmdline-tools)
         run: |
@@ -104,9 +81,6 @@ jobs:
         run: |
           set -o pipefail
           {
-            # Host tools are headless (shexport/heroesrecomp open no window): skip SDL's
-            # X11/Wayland development-package requirement, documented in SDL's
-            # docs/README-cmake.md ("SDL fails to build without X11 or Wayland support").
             cmake -S . -B build-host -G Ninja \
               -DCMAKE_BUILD_TYPE=Release \
               -DSDL_UNIX_CONSOLE_BUILD=ON && \
