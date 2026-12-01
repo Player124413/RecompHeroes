@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p lib/SDL
-          curl -L --fail --retry 3 "https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.2.16" \
+          curl -L --fail --retry 3 "https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.4" \
             | tar -xz --strip-components=1 -C lib/SDL
 
       - name: Configure + build runtime for Android (arm64-v8a)

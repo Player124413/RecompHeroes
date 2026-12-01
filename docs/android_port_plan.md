@@ -81,7 +81,7 @@ B как целевой ABI для реальных устройств; реше
   runtime под NDK — реальная проверка, а не Фаза-на-бумаге). Сборка игры по-прежнему
   только с `SH_PPC_DIR`.
 - CI: новый workflow `.github/workflows/android-port.yml` (`aurora-android-smoke`,
-  push/PR) — скачивает SDL 3.2.16, конфигурирует корневой CMake под NDK arm64-v8a и
+  push/PR) — скачивает SDL 3.4.4, конфигурирует корневой CMake под NDK arm64-v8a и
   собирает `sh_runtime`. Сборка stub APK (`build-apk.yml`) остаётся как была.
 - Критерий: job `Runtime smoke (Android arm64-v8a)` зелёная.
 
