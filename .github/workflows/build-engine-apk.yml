@@ -54,6 +54,9 @@ jobs:
           mkdir -p lib/SDL
           curl -L --fail --retry 3 "https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.4" \
             | tar -xz --strip-components=1 -C lib/SDL
+          # SDL's demo wrapper trips gradle/actions/setup-gradle wrapper validation
+          # ("unknown wrapper jar"); we use system Gradle 8.9 and never SDL's wrapper.
+          find lib/SDL -name 'gradle-wrapper.jar' -delete
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
