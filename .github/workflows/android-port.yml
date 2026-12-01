@@ -1,0 +1,111 @@
+name: Android port
+
+# Continuous integration for the Android engine port (see docs/android_port_plan.md).
+# This workflow never downloads the game: it only proves that the runtime layer and
+# the renderer configure and compile for Android under the NDK. The APK workflow
+# (build-apk.yml) builds the stub APK on demand; the full game needs ppc/, which
+# is generated on the owner's machine and never in CI.
+
+on:
+  push:
+    branches: [main, 'arena/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-port-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  aurora-android-smoke:
+    # Phase 1 of the port: configure and build the ENTIRE runtime layer
+    # (plus aurora/GXRuntime with Vulkan/OpenGLES Dawn) for Android arm64-v8a.
+    # No game data required. The game target links only when ppc/ is present.
+    name: Runtime smoke (Android arm64-v8a)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Fetch vendored SDL3 (pinned release)
+        run: |
+          set -euo pipefail
+          mkdir -p lib/SDL
+          curl -L --fail --retry 3 "https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.4" \
+            | tar -xz --strip-components=1 -C lib/SDL
+
+      - name: Configure + build runtime for Android (arm64-v8a)
+        run: |
+          set -o pipefail
+          {
+            NDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/27.3.13750724"
+            cmake -S . -B build-android -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=arm64-v8a \
+              -DANDROID_PLATFORM=android-24 \
+              -DANDROID_PLATFORM_LEVEL=24 \
+              -DANDROID_STL=c++_static \
+              -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+              -DCMAKE_BUILD_TYPE=Release && \
+            ninja -C build-android sh_runtime
+          } 2>&1 | tee android-smoke.log
+
+      - name: Dump Android smoke log tail as annotations on failure
+        if: failure()
+        run: |
+          { grep -m8 -E "CMake Error|error:|FAILED|What went wrong" android-smoke.log || true
+            echo "---- tail ----"
+            tail -20 android-smoke.log
+          } | sed 's/%/%25/g; s/\r/%0D/g' | while IFS= read -r line; do
+                [ -n "$line" ] && echo "::error::$line"
+              done
+
+  engine-fixture-arm64:
+    # Full engine link path under the NDK with a fixture ppc/ tree
+    # (tools/ci_fixtures/ppc_game: empty guest functions — NOT game content).
+    # Builds sh_ppc and links libmain.so (PIC everywhere, static archives into a
+    # shared object), catching packaging/link errors without the real game.
+    name: Engine link path (fixture ppc, arm64-v8a)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Fetch vendored SDL3 (pinned release)
+        run: |
+          set -euo pipefail
+          mkdir -p lib/SDL
+          curl -L --fail --retry 3 "https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.4" \
+            | tar -xz --strip-components=1 -C lib/SDL
+
+      - name: Configure + build engine target for Android (arm64-v8a)
+        run: |
+          set -o pipefail
+          {
+            NDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/27.3.13750724"
+            cmake -S . -B build-android-game -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=arm64-v8a \
+              -DANDROID_PLATFORM=android-24 \
+              -DANDROID_PLATFORM_LEVEL=24 \
+              -DANDROID_STL=c++_static \
+              -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DSH_PPC_DIR="$PWD/tools/ci_fixtures/ppc_game" && \
+            ninja -C build-android-game main
+            ls -lh build-android-game/bin/libmain.so 2>/dev/null || find build-android-game -name 'libmain.so' -exec ls -lh {} \;
+          } 2>&1 | tee android-engine-fixture.log
+
+      - name: Dump engine fixture log tail as annotations on failure
+        if: failure()
+        run: |
+          { grep -m6 -E "CMake Error|FAILED|undefined symbol" android-engine-fixture.log || true
+            echo "---- referenced by ----"
+            grep -B1 -A8 -E "undefined symbol" android-engine-fixture.log || true
+            echo "---- dawn/package lines ----"
+            grep -iE "dawn|zstd|imgui|sdl3" android-engine-fixture.log | head -20 || true
+            echo "---- tail ----"
+            tail -20 android-engine-fixture.log
+          } | sed 's/%/%25/g; s/\r/%0D/g' | while IFS= read -r line; do
+                [ -n "$line" ] && echo "::error::$line"
+              done

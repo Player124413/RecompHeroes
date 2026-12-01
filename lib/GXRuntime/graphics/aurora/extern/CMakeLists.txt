@@ -92,7 +92,9 @@ else ()
 endif ()
 
 if (NOT TARGET fmt::fmt)
-  aurora_find_package_global(fmt 11 QUIET)
+  if(NOT ANDROID)
+    aurora_find_package_global(fmt 11 QUIET)
+  endif()
   if (NOT TARGET fmt::fmt)
     message(STATUS "aurora: Fetching fmt")
     FetchContent_Declare(fmt
@@ -255,8 +257,12 @@ if (AURORA_ENABLE_GX)
   endif ()
 
   if (AURORA_CACHE_USE_ZSTD)
-    aurora_find_package_global(zstd CONFIG QUIET)
-    if (NOT TARGET zstd::libzstd)
+    if(NOT ANDROID)
+      aurora_find_package_global(zstd CONFIG QUIET)
+    endif()
+    # On Android never let pkg-config drift to host (x86_64) libraries:
+    # always build zstd from source for the target ABI.
+    if (NOT TARGET zstd::libzstd AND NOT ANDROID)
       find_package(PkgConfig QUIET)
       if(PkgConfig_FOUND)
         pkg_check_modules(ZSTD libzstd IMPORTED_TARGET GLOBAL)

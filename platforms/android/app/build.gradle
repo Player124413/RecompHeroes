@@ -1,0 +1,148 @@
+plugins {
+    id 'com.android.application'
+}
+
+// ---------------------------------------------------------------------------
+// Two build modes, selected automatically:
+//
+//   ENGINE (default when available): the recompiled game sources are present
+//   (ppc/ppc_config.h — generated LOCALLY from the owner's disc by HeroesRecomp,
+//   never committed, see docs/android_local_build.md). The APK is arm64-v8a and
+//   loads libmain.so through SDLActivity; the whole engine is built from the
+//   repository root CMakeLists.txt. The app stays debuggable so `adb`/`run-as`
+//   can push game/ into files/ for testing.
+//
+//   STUB: no ppc/ (e.g. public CI, fresh clone). The APK is x86_64 with the
+//   heroes_stub native library and the disc-picker launcher screen; it exists to
+//   prove the packaging pipeline. Select explicitly with -PSH_MODE=stub.
+//
+// Overrides:
+//   -PSH_MODE=engine|stub|auto   (default auto)
+//   -PSH_PPC_DIR=/abs/path/to/ppc (default <repo>/ppc)
+// ---------------------------------------------------------------------------
+def repoRoot = rootDir.parentFile.parentFile
+def ppcDirInput = findProperty('SH_PPC_DIR')?.toString()
+def ppcDir = ppcDirInput ? (new File(ppcDirInput).isAbsolute()
+        ? ppcDirInput
+        : new File(repoRoot, ppcDirInput).absolutePath)
+        : new File(repoRoot, 'ppc').absolutePath
+def requestedMode = (findProperty('SH_MODE') ?: 'auto').toString().toLowerCase()
+def ppcConfig = new File(ppcDir, 'ppc_config.h')
+def engineBuild = requestedMode == 'engine' || (requestedMode == 'auto' && ppcConfig.isFile())
+
+if (requestedMode == 'engine' && !ppcConfig.isFile()) {
+    throw new GradleException("SH_MODE=engine but ${ppcConfig} is missing. "
+        + "Generate ppc/ with HeroesRecomp from your own disc (see docs/android_local_build.md), "
+        + "or build the stub with -PSH_MODE=stub.")
+}
+if (!engineBuild) {
+    logger.warn('WARNING: ppc/ not found ({}) — building the STUB APK (no game). '
+        + 'For the real engine see docs/android_local_build.md.', ppcConfig)
+}
+logger.lifecycle('Sonic Heroes APK mode: {}', engineBuild ? 'ENGINE (arm64-v8a)' : 'STUB (x86_64)')
+
+// Vendored SDL3 (fetched separately, like on desktop): its Java sources are
+// required by SDLActivity and are reused here, not copied into the repo.
+def sdlJavaDir = new File(repoRoot, 'lib/SDL/android-project/app/src/main/java')
+if (engineBuild && !sdlJavaDir.isDirectory()) {
+    throw new GradleException("Vendored SDL3 not found at ${sdlJavaDir}. "
+        + "Fetch it first: git clone --depth 1 --branch release-3.4.4 https://github.com/libsdl-org/SDL lib/SDL")
+}
+
+android {
+    namespace 'com.recompheroes.sonic'
+    compileSdk 34
+    // Pinned to the NDK shipped on the CI runner image (ubuntu-24.04: 27.3.13750724).
+    ndkVersion '27.3.13750724'
+
+    defaultConfig {
+        applicationId 'com.recompheroes.sonic'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName engineBuild ? '0.9.0' : '0.1.0-stub'
+
+        // ENGINE: recompiled ppc/ is device-oriented arm64 (Dawn prebuilt exists
+        // only for android-aarch64); -mavx2 etc. are x86_64-only in the root CMake.
+        // STUB: keep the historical x86_64 pipeline abi.
+        ndk {
+            // Groovy: abiFilters(['x']) передаёт список как ОДИН аргумент и падает
+            // «Could not find method abiFilters()»; нужен varargs-вызов по одному значению.
+            if (engineBuild) {
+                abiFilters 'arm64-v8a'
+            } else {
+                abiFilters 'x86_64'
+            }
+        }
+
+        externalNativeBuild {
+            cmake {
+                if (engineBuild) {
+                    // AGP appends the ABI/platform/NDK flags; we add the engine
+                    // location and the numeric platform level the zstd CMake
+                    // script requires (see .github/workflows/android-port.yml).
+                    // Only the `main` target (+ its dependency closure) is built —
+                    // never the host tools or optional targets of the root project.
+                    arguments "-DSH_PPC_DIR=${ppcDir}",
+                              "-DCMAKE_BUILD_TYPE=Release",
+                              "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                              "-DANDROID_PLATFORM_LEVEL=24",
+                              "-DANDROID_STL=c++_static"
+                    targets 'main'
+                }
+            }
+        }
+    }
+
+    // NOTE: externalNativeBuild lives at the android level, not inside defaultConfig
+    // (defaultConfig's externalNativeBuild only accepts cFlags/cppFlags/arguments/
+    // abiFilters/targets, not path/version).
+    externalNativeBuild {
+        cmake {
+            path engineBuild ? new File(repoRoot, 'CMakeLists.txt')
+                             : file('src/main/cpp/CMakeLists.txt')
+            // Engine: root CMakeLists needs 3.25+; SDK CMake 3.31.5 qualifies.
+            // Runner image ships SDK CMake 3.31.5 and 4.1.2 (not AGP's default
+            // 3.22.1), so request the one that is actually installed.
+            version '3.31.5'
+        }
+    }
+
+    // Engine mode needs exactly the SDLActivity entry (engineMain); stub mode the
+    // launcher + JNI bridge (stubMain). SDL's Java classes only with the engine.
+    sourceSets {
+        main {
+            java.srcDirs = [engineBuild ? 'src/engineMain/java' : 'src/stubMain/java']
+            if (engineBuild) {
+                java.srcDirs += sdlJavaDir.absolutePath
+            }
+        }
+        test {
+            // StubStatusTest exercises the stub; there is no stub Java in engine mode.
+            java.srcDirs = engineBuild ? [] : ['src/test/java']
+        }
+    }
+
+    buildTypes {
+        debug {
+            // AGP signs debug APKs with the auto-generated debug keystore; CI verifies it.
+            applicationIdSuffix ''
+            // Engine stays debuggable even though the native code is Release:
+            // required for `run-as` to push game/ into the private files dir.
+            debuggable true
+        }
+        release {
+            minifyEnabled false
+            // No signingConfig yet: releases are signed in the release pipeline
+            // (keystore held outside the repo), not in CI.
+        }
+    }
+
+    testOptions {
+        unitTests.includeAndroidResources = false
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

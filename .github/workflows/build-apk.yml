@@ -1,0 +1,116 @@
+name: APK
+
+# Stub-only APK pipeline (packaging smoke: gradle -> NDK -> sign -> tests -> artifact).
+# The engine APK with the game is built by build-engine-apk.yml, which refuses to run
+# in a public repository. Public CI intentionally ships no game data.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Build APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: platforms/android
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Locate Android SDK (cmdline-tools)
+        run: |
+          set -euo pipefail
+          for d in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" /usr/local/lib/android/sdk; do
+            if [ -n "$d" ] && [ -d "$d/build-tools" ] && [ -d "$d/platforms" ]; then
+              echo "ANDROID_HOME=$d" >> "$GITHUB_ENV"
+              echo "ANDROID_SDK_ROOT=$d" >> "$GITHUB_ENV"
+              echo "found Android SDK in $d"
+              exit 0
+            fi
+          done
+          echo "::error::Android SDK not found on this runner"
+          exit 1
+
+      - name: SDK diagnostics
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "NDKs: $(ls "$ANDROID_HOME/ndk")"
+          echo "CMakes: $(ls "$ANDROID_HOME/cmake")"
+          echo "Platforms: $(ls "$ANDROID_HOME/platforms" | tail -3)"
+          echo "Build-tools: $(ls "$ANDROID_HOME/build-tools")"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Assemble debug APK
+        run: |
+          set -o pipefail
+          gradle :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-assemble.log
+
+      - name: Dump gradle log tail as annotations on failure
+        if: failure()
+        run: |
+          { grep -m6 -E "What went wrong|FAILURE:|Could not|error:" gradle-assemble.log || true
+            echo "---- tail ----"
+            tail -12 gradle-assemble.log
+          } | sed 's/%/%25/g; s/\r/%0D/g' | while IFS= read -r line; do
+                [ -n "$line" ] && echo "::error::$line"
+              done
+
+      - name: Upload gradle log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-assemble-log
+          path: platforms/android/gradle-assemble.log
+          retention-days: 3
+
+      - name: Run unit tests
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Verify the APK (badging, native lib, signature, alignment)
+        env:
+          APK: ${{ github.workspace }}/platforms/android/app/build/outputs/apk/debug/app-debug.apk
+        run: |
+          set -euo pipefail
+          test -f "$APK" || { echo "APK not found at $APK"; exit 1; }
+
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+
+          echo "--- badging ---"
+          "$BT/aapt2" dump badging "$APK" | tee badging.txt
+          grep "name='com.recompheroes.sonic'" badging.txt
+          grep "sdkVersion:'24'" badging.txt
+
+          echo "--- native libraries inside the APK ---"
+          unzip -l "$APK" | grep '\.so'
+
+          echo "--- signature ---"
+          "$BT/apksigner" verify --print-certs "$APK"
+
+          echo "--- zip alignment ---"
+          "$BT/zipalign" -c -v 4 "$APK"
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonic-heroes-recomp-debug-apk
+          path: platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
