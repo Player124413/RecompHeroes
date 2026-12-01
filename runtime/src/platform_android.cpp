@@ -269,6 +269,10 @@ namespace sh {
 
 bool RunInstaller(const std::filesystem::path& game_dir) {
     (void)game_dir;
+    // Logged unconditionally: when this path is hit the process exits right after,
+    // and the only way to see WHY on a phone without adb is the (external) log.
+    Log("android: game data not found under '%s/game' (need sys/main.dol); nothing to launch yet",
+        game_dir.string().c_str());
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Sonic Heroes",
                              "The game is not installed yet. Export game/ on a PC (tools/shexport or "
                              "the desktop launcher), then push it into the app's files directory, e.g.:\n\n"

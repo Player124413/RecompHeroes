@@ -50,6 +50,9 @@ extern "C" {
 #else
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
+#ifdef __ANDROID__
+#include <SDL3/SDL_system.h>
+#endif
 #if !defined(__ANDROID__)
 #include <execinfo.h>
 #else
@@ -85,6 +88,8 @@ extern "C" int aurora_get_backend(void);
 namespace {
 
 FILE* g_log = nullptr;
+FILE* g_external_log = nullptr;  // Android only: copy of the log in the app's
+                                 // external files dir, readable by file managers
 std::mutex g_log_mutex;
 
 uint32_t Be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
@@ -563,6 +568,10 @@ void Log(const char* fmt, ...) {
         std::fprintf(g_log, "%s\n", buf);
         std::fflush(g_log);
     }
+    if (g_external_log) {
+        std::fprintf(g_external_log, "%s\n", buf);
+        std::fflush(g_external_log);
+    }
     std::fprintf(stderr, "%s\n", buf);
     plat::DebugOut(buf);
 }
@@ -806,6 +815,17 @@ static int RunGameImpl() {
     g_log = plat::Fopen(exe_dir / "debugHeroes.log", "w");  // own log: can run beside the game
 #else
     g_log = plat::Fopen(exe_dir / "SonicHeroes.log", "w");
+#endif
+#ifdef __ANDROID__
+    // Mirror the whole log into the app's external files dir
+    // (/storage/emulated/0/Android/data/<pkg>/files/SonicHeroes.log): the internal
+    // log is not readable without root or adb, but this one is, with any file manager.
+    if (g_log) {
+        if (const char* ext = SDL_GetAndroidExternalStoragePath()) {
+            std::string visible = std::string(ext) + "/SonicHeroes.log";
+            g_external_log = std::fopen(visible.c_str(), "w");
+        }
+    }
 #endif
     InstallCrashHandlers();
     std::signal(SIGABRT, OnAbort);
