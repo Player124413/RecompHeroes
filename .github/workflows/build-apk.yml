@@ -1,16 +1,15 @@
 name: APK
 
-# Builds the Android APK. The recompiled game (ppc/) is not in the repository, so
-# this ships a native stub whose only job is to prove the packaging pipeline works
-# end to end: native build -> APK -> signature/zipalign/badging checks -> unit tests.
-# See platforms/android/README.md.
+# Builds the Android APK by downloading the game ISO via workflow_dispatch
+# and running the full recompilation pipeline.
 
 on:
-  push:
-    # main plus this session's integration branches so the workflow is exercised there too.
-    branches: [main, 'arena/**']
-  pull_request:
   workflow_dispatch:
+    inputs:
+      iso_url:
+        description: 'Прямая ссылка на ISO-образ игры (обязательно)'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -20,24 +19,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  smoke-stub:
-    name: Native stub smoke test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Configure and build the stub (desktop)
-        run: cmake -S platforms/android/app/src/main/cpp -B build-smoke -DCMAKE_BUILD_TYPE=Release
-        # Uses the default generator (Unix Makefiles); no Android SDK required for this job.
-
-      - name: Run the stub self-test
-        run: |
-          cmake --build build-smoke
-          ./build-smoke/heroes_stub_test
-
   apk:
-    name: Build debug APK (stub)
-    needs: smoke-stub
+    name: Build APK
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -45,14 +28,23 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Download game ISO
+        env:
+          ISO_URL: ${{ github.event.inputs.iso_url }}
+        run: |
+          set -euo pipefail
+          echo "Downloading ISO from provided URL..."
+          mkdir -p "$GITHUB_WORKSPACE/iso_cache"
+          curl -L --fail --retry 3 -o "$GITHUB_WORKSPACE/iso_cache/game.iso" "$ISO_URL"
+          ls -lh "$GITHUB_WORKSPACE/iso_cache/game.iso"
+          echo "GAME_ISO_PATH=$GITHUB_WORKSPACE/iso_cache/game.iso" >> "$GITHUB_ENV"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      # GH-runner images ship the Android SDK preinstalled (platform-34, build-tools
-      # 34.0.0, SDK CMake, NDK 27.3.13750724). Just locate it and verify AGP will see it.
       - name: Locate Android SDK (cmdline-tools)
         run: |
           set -euo pipefail
@@ -67,8 +59,6 @@ jobs:
           echo "::error::Android SDK not found on this runner"
           exit 1
 
-      # The runner image ships everything needed (platform-34, build-tools 34.0.0,
-      # SDK cmake 3.31.5, NDK 27.3.13750724) — nothing to install. Kept as a diagnostic.
       - name: SDK diagnostics
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME"
@@ -85,11 +75,8 @@ jobs:
       - name: Assemble debug APK
         run: |
           set -o pipefail
-          gradle :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-assemble.log
+          gradle :app:assembleDebug -PgameIsoPath="$GAME_ISO_PATH" --no-daemon --stacktrace 2>&1 | tee gradle-assemble.log
 
-      # If the build fails, keep the full log as an artifact AND echo the tail as
-      # ::error:: annotations (readable via the checks API, since the sandbox cannot
-      # download the raw job log).
       - name: Dump gradle log tail as annotations on failure
         if: failure()
         run: |
@@ -109,7 +96,7 @@ jobs:
           retention-days: 3
 
       - name: Run unit tests
-        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+        run: gradle :app:testDebugUnitTest -PgameIsoPath="$GAME_ISO_PATH" --no-daemon --stacktrace
 
       - name: Verify the APK (badging, native lib, signature, alignment)
         env:
@@ -123,11 +110,10 @@ jobs:
           echo "--- badging ---"
           "$BT/aapt2" dump badging "$APK" | tee badging.txt
           grep "name='com.recompheroes.sonic'" badging.txt
-          grep "versionName='0.1.0-stub'" badging.txt
           grep "sdkVersion:'24'" badging.txt
 
-          echo "--- native library inside the APK ---"
-          unzip -l "$APK" | grep 'lib/x86_64/libheroes_stub.so'
+          echo "--- native libraries inside the APK ---"
+          unzip -l "$APK" | grep '\.so'
 
           echo "--- signature ---"
           "$BT/apksigner" verify --print-certs "$APK"
@@ -138,7 +124,8 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: sonic-heroes-stub-debug-apk
+          name: sonic-heroes-recomp-debug-apk
           path: platforms/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
