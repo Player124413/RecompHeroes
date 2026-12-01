@@ -1,0 +1,50 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.recompheroes.sonic'
+    compileSdk 34
+    ndkVersion '26.1.10909125'
+
+    defaultConfig {
+        applicationId 'com.recompheroes.sonic'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '0.1.0-stub'
+
+        // The static recompilation is x86-64 only (see CMakePresets.json), so the
+        // APK ships x86_64 native code. An arm64 variant is a future template.
+        ndk {
+            abiFilters 'x86_64'
+        }
+
+        externalNativeBuild {
+            cmake {
+                path file('src/main/cpp/CMakeLists.txt')
+                version '3.22.1'
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            // AGP signs debug APKs with the auto-generated debug keystore; CI verifies it.
+            applicationIdSuffix ''
+        }
+        release {
+            minifyEnabled false
+            // No signingConfig yet: releases are signed in the release pipeline
+            // (keystore held outside the repo), not in CI.
+        }
+    }
+
+    testOptions {
+        unitTests.includeAndroidResources = false
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

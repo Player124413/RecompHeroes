@@ -1,0 +1,100 @@
+name: APK
+
+# Builds the Android APK. The recompiled game (ppc/) is not in the repository, so
+# this ships a native stub whose only job is to prove the packaging pipeline works
+# end to end: native build -> APK -> signature/zipalign/badging checks -> unit tests.
+# See platforms/android/README.md.
+
+on:
+  push:
+    # main plus this session's integration branches so the workflow is exercised there too.
+    branches: [main, 'arena/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke-stub:
+    name: Native stub smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure and build the stub (desktop)
+        run: cmake -S platforms/android/app/src/main/cpp -B build-smoke -DCMAKE_BUILD_TYPE=Release
+        # Uses the default generator (Unix Makefiles); no Android SDK required for this job.
+
+      - name: Run the stub self-test
+        run: |
+          cmake --build build-smoke
+          ./build-smoke/heroes_stub_test
+
+  apk:
+    name: Build debug APK (stub)
+    needs: smoke-stub
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: platforms/android
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Google ships the Android cmdline tools only via the SDK; this action just
+      # installs/locates them and sets ANDROID_HOME, it does not build anything.
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages (platform, build-tools, NDK, CMake)
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Assemble debug APK and run unit tests
+        run: gradle :app:assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Verify the APK (badging, native lib, signature, alignment)
+        env:
+          APK: ${{ github.workspace }}/platforms/android/app/build/outputs/apk/debug/app-debug.apk
+        run: |
+          set -euo pipefail
+          test -f "$APK" || { echo "APK not found at $APK"; exit 1; }
+
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+
+          echo "--- badging ---"
+          "$BT/aapt2" dump badging "$APK" | tee badging.txt
+          grep "name='com.recompheroes.sonic'" badging.txt
+          grep "versionName='0.1.0-stub'" badging.txt
+          grep "sdkVersion:'24'" badging.txt
+
+          echo "--- native library inside the APK ---"
+          unzip -l "$APK" | grep 'lib/x86_64/libheroes_stub.so'
+
+          echo "--- signature ---"
+          "$BT/apksigner" verify --print-certs "$APK"
+
+          echo "--- zip alignment ---"
+          "$BT/zipalign" -c -v 4 "$APK"
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonic-heroes-stub-debug-apk
+          path: platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
