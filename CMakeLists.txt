@@ -273,8 +273,11 @@ endif()
 # runtime must always stay compilable on Android. Built (not linked) on every
 # Android configure; see .github/workflows/build-apk.yml (aurora-android-smoke).
 if(ANDROID)
+    # tools/ci_fixtures/ppc holds compile-only placeholder headers (PPC_CONFIG_*,
+    # ppc_symbols.h, ppc_recomp_shared.h) so the runtime compiles before HeroesRecomp
+    # has produced a real ppc/ tree.
     add_library(sh_runtime STATIC ${SH_RUNTIME_SOURCES})
-    target_include_directories(sh_runtime PRIVATE runtime/include runtime/src)
+    target_include_directories(sh_runtime PRIVATE runtime/include runtime/src ${CMAKE_CURRENT_SOURCE_DIR}/tools/ci_fixtures/ppc)
     target_compile_definitions(sh_runtime PRIVATE SH_VERSION=\"0.9.0\")
     target_link_libraries(sh_runtime PUBLIC Threads::Threads ${CMAKE_DL_LIBS}
         GXRuntime::runtime GXRuntime::aurora zstd::libzstd)
