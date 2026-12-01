@@ -5,7 +5,6 @@ plugins {
 android {
     namespace 'com.recompheroes.sonic'
     compileSdk 34
-    ndkVersion '26.1.10909125'
 
     defaultConfig {
         applicationId 'com.recompheroes.sonic'
@@ -23,7 +22,6 @@ android {
         externalNativeBuild {
             cmake {
                 path file('src/main/cpp/CMakeLists.txt')
-                version '3.22.1'
             }
         }
     }

@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -69,16 +69,27 @@ jobs:
           echo "::error::Android cmdline-tools not found on this runner"
           exit 1
 
-      - name: Install SDK packages (platform, build-tools, NDK, CMake)
-        run: yes | "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+      - name: Install SDK packages (platform, build-tools, CMake) + NDK if missing
+        run: |
+          set -euo pipefail
+          yes | "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1"
+          if [ ! -d "$ANDROID_HOME/ndk" ] || [ -z "$(ls -A "$ANDROID_HOME/ndk" 2>/dev/null)" ]; then
+            # Best effort: try a couple of known NDK package ids; the runner usually
+            # has one preinstalled, and AGP picks whichever is present.
+            yes | "$SDKMANAGER" "ndk;26.1.10909125" || yes | "$SDKMANAGER" "ndk;27.0.12077973" || true
+          fi
+          echo "available NDKs: $(ls "$ANDROID_HOME/ndk" 2>/dev/null || echo none)"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Assemble debug APK and run unit tests
-        run: gradle :app:assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace
+      - name: Assemble debug APK
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Run unit tests
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Verify the APK (badging, native lib, signature, alignment)
         env:
