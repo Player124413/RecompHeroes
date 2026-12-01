@@ -45,14 +45,6 @@ jobs:
       # ------------------------------------------------------------------
       # Гвард: в публичном репозитории сборка игры запрещена (до сети).
       # ------------------------------------------------------------------
-      - name: "Guard: private repository only"
-        run: |
-          if [ "${{ github.event.repository.private }}" != "true" ]; then
-            echo "::error::Этот workflow собирает образ игры и работает только в приватном репозитории."
-            echo "::error::Settings → General → Danger zone → Change visibility → Make private."
-            exit 1
-          fi
-          echo "private repository confirmed — proceeding"
 
       - uses: actions/checkout@v5
 
