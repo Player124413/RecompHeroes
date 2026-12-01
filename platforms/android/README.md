@@ -76,3 +76,9 @@ cmake --build build-smoke
   отдельный трек (`docs/nookery_port.md`), и для Android включится позже.
 - Workflow проверяет **debug** APK. Release-сборка и публикация в Play Store —
   вне текущего объёма.
+
+## Полный Android-порт движка
+
+Оценка объёма работ, что уже есть под Android (aurora/Dawn/SDL) и поэтапный план
+(Phase 1 smoke → Phase 2 ABI spike → Phase 3 platform → Phase 4 packaging →
+Phase 5 игра на устройстве) — в `docs/android_port_plan.md`.
