@@ -38,27 +38,27 @@ workflow → раннер скачает образ → вшьёт его в APK
    (инструменты рекомпилятора живут вне этого APK-слоя). Результат никуда не
    коммитить: `ppc/` в `.gitignore`.
 
-3. **Замена stub’а на движок.** По `platforms/android/README.md`: нативную библиотеку
-   (`app/src/main/cpp/`) и `NativeBridge` заменяем реальной сборкой движка
-   (порт рантайма на Android — отдельная большая задача: Dawn/nod, SDL/borealis,
-   ввод, аудио). До этого момента APK доказывает пайплайн (Gradle → NDK → подпись →
-   тесты → артефакт), но не запускает игру — и это честно.
+3. **Движок уже подставлен.** ENGINE-режим включается автоматически при наличии
+   `ppc/ppc_config.h`: Gradle собирает корневой CMake под NDK (arm64-v8a) и
+   `libmain.so` со всем движком; `MainActivity` — SDLActivity (запись
+   `src/engineMain/`). Stub остаётся для чистого клона/публичного CI. Ручное
+   переключение: `-PSH_MODE=engine|stub`, путь к ppc: `-PSH_PPC_DIR=...`.
 
 4. **Экспорт и запуск.** Для ПК: `tools/shexport /path/к/образу ./game`, затем
-   `heroesrecomp ./game/sys/main.dol config/G9SE8P.map ppc config/recomp.ini`, дальше
-   exe собирается и читает данные из `game/`. Для Android: та же схема — кнопка
-   «Загрузить образ диска…» как вход для разового экспорта в память приложения;
-   persistable-URI пока только сохраняется (экспорт и порт движка — отдельные шаги),
-   движок будет читать данные из экспортированного каталога, а не из ISO. Образ никуда
-   не выгружается и не попадает в репозиторий/артефакт.
+   `heroesrecomp ./game/sys/main.dol config/G9SE8P.map ppc config/recomp.ini`.
+   Для Android: тот же `game/` пушится в приватные файлы приложения
+   (`files/game`) — команда `./tools/android-install.sh` (или см. README модуля).
+   Движок читает только файлы оттуда; ISO на устройство не нужен.
 
 5. **Сборка APK.**
    ```bash
-   cd platforms/android
-   gradle :app:assembleDebug :app:testDebugUnitTest --no-daemon
-   # APK: app/build/outputs/apk/debug/app-debug.apk
+   ./tools/build-android-local.sh /path/to/Sonic\ Heroes.rvz
+   ./tools/android-install.sh            # adb install -r + push game/ через run-as
    ```
-   Публичный CI при этом остаётся зелёным и stub-only; полный билд делай у себя.
+   (эквивалент вручную: `cd platforms/android && gradle :app:assembleDebug -PSH_PPC_DIR=../../ppc --no-daemon`;
+   юнит-тесты в engine-режиме пустые — StubStatusTest относится к stub).
+   Debug APK дебаггируемый → `run-as` работает. Публичный CI при этом остаётся
+   зелёным и stub-only; полный билд делай у себя.
 
 6. **(Опционально) CI на своём железе.** Если очень хочется кнопку «собрать APK с
    движком» — подними **self-hosted runner** на своём ПК в **приватном** форке,

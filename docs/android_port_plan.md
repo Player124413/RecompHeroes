@@ -71,19 +71,21 @@ B как целевой ABI для реальных устройств; реше
 
 ## 4. Фазы и критерии приёмки
 
-**Phase 1 — Toolchain smoke (сделано в ветке `arena/90c10965-recompheroes`)**
+**Phase 1 — Toolchain smoke (сделано; job `Runtime smoke (Android arm64-v8a)` зелёная)**
 - `runtime/src/platform_android.cpp` — Android-вариант платформенного слоя (bionic ≠ glibc:
-  пути через `SDL_GetPrefPath("RecompHeroes", "Sonic Heroes")`, Shift-JIS FST имена через
-  `SDL_iconv_open`, остальное — POSIX как на Linux). Плюс stub-заглушки `RunInstaller` /
-  `UpdateWindow` / `EnsureLinuxShortcuts` (импорт образа и апдейтер — Phase 4).
+  волокна на inline-asm вместо ucontext, пути через `SDL_GetPrefPath("RecompHeroes", "Sonic Heroes")`,
+  Shift-JIS FST имена через `SDL_iconv_string`, `_Unwind`-stacktrace). Плюс заглушки
+  `RunInstaller` / `UpdateWindow` / `EnsureLinuxShortcuts` (импорт образа — Phase 4/v2,
+  пока: попап с adb-командами для пуша `game/`).
 - Корневой `CMakeLists.txt`: `ANDROID`-ветка платформенных исходников, защита `-mavx2`
-  только для x86_64, новая цель `sh_runtime` (статическая библиотека; компиляция всего
-  runtime под NDK — реальная проверка, а не Фаза-на-бумаге). Сборка игры по-прежнему
-  только с `SH_PPC_DIR`.
-- CI: новый workflow `.github/workflows/android-port.yml` (`aurora-android-smoke`,
-  push/PR) — скачивает SDL 3.4.4, конфигурирует корневой CMake под NDK arm64-v8a и
-  собирает `sh_runtime`. Сборка stub APK (`build-apk.yml`) остаётся как была.
-- Критерий: job `Runtime smoke (Android arm64-v8a)` зелёная.
+  только для x86_64, `CMAKE_POSITION_INDEPENDENT_CODE=ON` на Android, цель `sh_runtime`
+  (статическая библиотека; компиляция всего runtime под NDK — реальная проверка).
+  `tools/ci_fixtures/ppc/` — compile-only фикстуры recompiler-заголовков (заглушки
+  констант/символов, НЕ игровые данные); сборка игры по-прежнему только с `SH_PPC_DIR`.
+- CI: workflow `.github/workflows/android-port.yml` — скачивает SDL 3.4.4, конфигурирует
+  корневой CMake под NDK arm64-v8a (`-DANDROID_PLATFORM_LEVEL=24` — иначе zstd падает
+  на CMake 4.x) и собирает `sh_runtime`. Сборка stub APK (`build-apk.yml`) остаётся как была.
+- Критерий выполнен: job зелёная (run 46704203583).
 
 **Phase 2 — ABI spike (нужен локальный ppc/ владельца)**
 - Скомпилировать `ppc/ppc_recomp.*.cpp` под x86_64 и/или arm64; убрать/заменить
@@ -91,24 +93,26 @@ B как целевой ABI для реальных устройств; реше
 - Фиксы в `runtime/include/ppc_context.h` / `ppc_math.h` (ожидаем минимум).
 - Критерий: цель `sh_ppc` собирается под ABI (локально; ppc/ не в git).
 
-**Phase 3 — Platform Android**
-- `platform_android.cpp` (или расширение posix): пути через SDL (`SDL_GetPrefPath`),
-  `ErrorBox` → SDL (уже есть), crash-handler SIGSEGV/SIGBUS/SIGILL/SIGFPE → лог +
-  tombstone в файл; `TimerResolution1ms` — no-op; `Args` — через SDL args.
-- `hd_font`, GDI+-зависимости — GDI+ уже отрезан в POSIX-ветке; остаётся
-  `stb_truetype`-замена HD-шрифта (как на Linux, там это "Пенdiente", можно отложить).
-- Критерий: `sh_runtime` (runtime без `ppc/`) собирается под Android как статическая
-  lib в CI.
+**Phase 3 — Platform Android (сделано)**
+- `runtime/src/platform_android.cpp`: пути через SDL (`SDL_GetPrefPath`), волокна с guard-
+  страницей (inline-asm), idle/MT — как POSIX, crash-handler SIGSEGV/SIGBUS/SIGILL/SIGFPE →
+  лог (`_Unwind` + `dladdr`), `TimerResolution1ms` — no-op, `Args` — через `SetArgs`,
+  ErrorBox → SDL message box, update-check на Android отключён (`main.cpp`).
+- Критерий выполнен: `sh_runtime` собирается под Android как статическая lib в CI (зелёное).
 
-**Phase 4 — Упаковка и экран установки**
-- Android full-build через `externalNativeBuild` на корневой CMakeLists
-  (вместо/дополнение к текущему stub-only), SDLActivity, `app/build.gradle` — новый
-  модуль или ABI bump; APK tar > лимитов → `game/` НЕ в APK.
-- Экран импорта (как `installer_posix`): SAF-пикэр → `ExportDisc` (v1: если nod
-  vendor не взлетел — инструкция «экспорт на ПК + adb/push»); после экспорта
-  `game/` живёт в private storage приложения, ISO после экспорта не нужен.
-- Критерий: APK ставится на эмулятор/устройство, лаунчер и экран установки работают,
-  нативные библиотеки грузятся, при отсутствии `game/` — корректное сообщение.
+**Phase 4 — Упаковка (реализовано; проверка на устройстве — у владельца)**
+- ENGINE-режим в `platforms/android` (auto по `ppc/ppc_config.h`, `-PSH_MODE=engine`):
+  arm64-v8a, `externalNativeBuild` на корневой CMakeLists (цель `main`, SHARED),
+  `MainActivity` → SDLActivity, SDL3 Java из `lib/SDL/android-project`, SDL3 статически
+  в `libmain.so` (`getLibraries()=["main"]`), только `arm64-v8a`. APK остаётся
+  debuggable → `run-as` для пуша `game/`. Stub-режим и публичный CI не затронуты.
+- `game/` в APK НЕ входит; экспорт на ПК (`tools/shexport`), пуш:
+  `./tools/android-install.sh` (adb install + push + run-as cp в files/game).
+- При отсутствии `game/` движок покажет попап с adb-командами и закроется.
+- Экран импорта образа в приложении (SAF → экспорт на устройстве) — отложен (Phase 4/v2,
+  требует nod под Android; альтернатива документирована и работает).
+- Критерий (нужен девайс): `adb install` ставится, приложение стартует, `libmain.so`
+  грузится, при отсутствии `game/` — корректный попап; с `game/` — boot в игру.
 
 **Phase 5 — Реальная игра (устройство с GPU)**
 - intro → menus → stage03, ровно 30+ fps на среднем arm64-устройстве, без падений
@@ -134,11 +138,11 @@ B как целевой ABI для реальных устройств; реше
 
 ## 6. Немедленные следующие шаги
 
-1. **Владелец выбирает ABI** (A: x86_64 / B: arm64-v8a / «оба») — по §4.
-2. Phase 1 по выбранному ABI: ветка `ANDROID` в корневом `CMakeLists.txt` рядом с
-   Linux-веткой; новая job `aurora-android-smoke` (cmake configure + build
-   `aurora::core aurora::dvd`) в `.github/workflows/build-apk.yml` или отдельный workflow.
-3. Когда у владельца появится `ppc/` (после локальной рекомпиляции) — Phase 2.
+1. ABI выбран: **arm64-v8a** (единственная с Dawn prebuilt; x86_64 — тупик).
+2. Phase 2 (ABI spike — компиляция `ppc/` под arm64): выполняется на машине владельца
+   при первом `./tools/build-android-local.sh`; фиксы ожидаются минимальные
+   (ppc_context.h использует только `__builtin_*`; `-mavx2/-mfma` отключены на arm64).
+3. Phase 5 — на устройстве: intro → menus → stage03, 30+ fps, 10 минут без падений.
 
 > Правовая преамбула неизменна: образ игры и `ppc/` живут только у владельца,
 > публичный pipeline stub/tools-only; Android-интеграция не меняет этого.

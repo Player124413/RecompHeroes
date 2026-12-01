@@ -1,84 +1,78 @@
-# Android APK (stub) — RecompHeroes
+# Android APK — RecompHeroes (stub и полноценный движок)
 
-Этот каталог — заготовка Android-приложения для RecompHeroes и CI-воркфлоу,
-который собирает APK на каждый push в `main`: `.github/workflows/build-apk.yml`.
+Этот модуль собирает Android-приложение RecompHeroes в двух режимах. Режим
+выбирается автоматически по наличию сгенерированного локально `ppc/`
+(`<repo>/ppc/ppc_config.h`) либо явно флагом `-PSH_MODE=engine|stub|auto`.
 
-## Что это такое и чего это НЕ делает (на данный момент)
+| | STUB (по умолчанию в чистом клоне и публичном CI) | ENGINE (твой дамп) |
+|---|---|---|
+| ABI | x86_64 | arm64-v8a |
+| Нативная библиотека | `libheroes_stub.so` (JNI-мост, экран-заглушка) | `libmain.so` — весь движок (SDL3 + aurora/Dawn + рекомпилированный код) |
+| Код игры | нет | `ppc/` (HeroesRecomp, генерируется локально, в git не хранится) |
+| Точка входа | `MainActivity` (launcher + пикэр ISO) | `MainActivity` → `SDLActivity` → `SDL_main()` |
+| Назначение | доказать конвейер Gradle → NDK → подпись → тесты | игра |
 
-Статическая рекомпиляция игры (`ppc/`) генерируется из **вашего** диска и **не**
-хранится в репозитории (см. `.gitignore`). Поэтому APK сейчас содержит **нативный
-стаб** (`app/src/main/cpp/`): точку входа `jni_bridge.cpp` и логику `heroes_stub.cpp`.
-Смысл стаба — доказать, что конвейер упаковки работает от начала до конца:
+`applicationId` в обоих режимах: `com.recompheroes.sonic` — ENGINE APK
+ставится поверх stub'а (та же debug-подпись).
 
-нативный билд → APK → проверка подписи/zipalign/badging → юнит-тесты → артефакт.
+## ENGINE-режим
 
-Экран приложения — заглушка («Sonic Heroes — Android stub build»). Игра в APK **не** входит.
+Что происходит:
+
+1. Корневой `CMakeLists.txt` собирается под NDK (arm64-v8a) через
+   `externalNativeBuild`; цель `main` (SHARED) = `SH_RUNTIME_SOURCES` +
+   `sh_ppc` (рекомпилированный код из `-DSH_PPC_DIR`) + `sh_disc` отсутствует на
+   Android (nod нет под arm64 — экспорт `game/` делается на ПК).
+2. `aurora` находит Dawn по prebuilt-пакету `android-aarch64`
+   (Vulkan + OpenGL ES); SDL3 — vendor-сборка, статически в `libmain.so`;
+   `libSDL3.so` в APK нет (поэтому `MainActivity.getLibraries()` возвращает
+   только `["main"]`).
+3. Java: `src/engineMain/MainActivity.java` + Java-исходники SDLActivity из
+   `lib/SDL/android-project/app/src/main/java` (vendored SDL3, клонируется
+   отдельно, как на десктопе).
+
+Требования на машине: JDK 17, Android SDK (platform-34, build-tools 34.0.0),
+NDK `27.3.13750724` (зафиксирован в `app/build.gradle`), SDK CMake 3.31.5,
+Gradle 8.9, `lib/SDL` (`git clone --depth 1 --branch release-3.4.4 https://github.com/libsdl-org/SDL lib/SDL`),
+`ppc/` (рекомпиляция из ТВОЕГО образа — см. `docs/android_local_build.md`).
+
+Память: движок резервирует 4 ГБ адресного пространства (lazy commit); на части
+устройств пригодно иметь `largeHeap` — при необходимости добавим.
+
+## Как собрать и запустить (кратко; детали — docs/android_local_build.md)
+
+```bash
+./tools/build-android-local.sh /path/to/Sonic\ Heroes.rvz   # хеш + проверка ppc/ + APK
+./tools/android-install.sh                                   # adb install + push game/
+adb logcat -s SDL SonicHeroes
+```
+
+Если `game/` не запушена в `files/` приложения — при старте покажется попап с
+точными adb-командами, затем приложение закроется.
+
+## STUB-режим и публичный CI
+
+`.github/workflows/build-apk.yml` и `.github/workflows/android-port.yml`
+намеренно работают со STUB и без игры: образ и `ppc/` в публичный CI не попадают
+никогда. `android-port.yml` дополнительно проверяет, что весь runtime слой
+**компилируется** под NDK (arm64-v8a) — с CI-фикстурами `tools/ci_fixtures/ppc/`
+(не игровые данные, заглушки констант/символов).
 
 ## Что делает CI (`APK`)
 
-1. **smoke-stub** — собирает нативный стаб обычным десктопным CMake/gcc и прогоняет
-   self-test (`heroes_stub_test`). Без Android SDK, быстрый.
-2. **apk** — ставит JDK 17 + находит предустановленный Android SDK (platform-34,
-   build-tools 34.0.0, NDK 27.3.13750724 — как на образе runner `ubuntu-24.04`;
-   `ndkVersion` зафиксирован в `app/build.gradle`), собирает `app-debug.apk`
-   через Gradle 8.9 / AGP 8.5.2 (CMake 3.31.5 из SDK), прогоняет
-   юнит-тесты (`:app:testDebugUnitTest`, JUnit4) и проверяет APK:
-   - `aapt2 dump badging` (package `com.recompheroes.sonic`, versionName, sdkVersion),
-   - наличие `lib/x86_64/libheroes_stub.so` внутри APK,
-   - `apksigner verify` (debug-подпись),
-   - `zipalign -c`.
-   Готовый APK выкладывается как артефакт `sonic-heroes-stub-debug-apk` (14 дней).
-
-ABI — только **x86_64**: рекомпиляция сейчас x86-64-only (см. `CMakePresets.json`).
-arm64-вариант — отдельный шаблон на будущее.
-
-## Сборка локально
-
-Требуется: JDK 17, Android SDK (platform-34, build-tools 34.0.0, NDK 27.3.13750724,
-CMake 3.31.5 из SDK), Gradle 8.9 (или Android Studio Koala+).
-
-```
-cd platforms/android
-gradle :app:assembleDebug :app:testDebugUnitTest
-# APK: app/build/outputs/apk/debug/app-debug.apk
-```
-
-Десктопный self-test стаба (Android SDK не нужен):
-
-```
-cmake -S platforms/android/app/src/main/cpp -B build-smoke -DCMAKE_BUILD_TYPE=Release
-cmake --build build-smoke
-./build-smoke/heroes_stub_test        # или build-smoke\heroes_stub_test.exe на Windows
-```
-
-## Как подставить настоящий движок
-
-1. Собрать `ppc/` (рекомпилятор `recomp/` из образа пользователя) под Android x86_64 —
-   это отдельная задача порта (см. `docs/nookery_port.md` для слоя PC).
-2. Заменить `heroes_stub.cpp` реальной точкой входа/движком, сохранив сигнатуру
-   `Java_com_recompheroes_sonic_NativeBridge_nativeStatus` или переписав JNI-мост.
-3. `NativeBridge.isNativeAvailable()` уже корректно деградирует, если нативная библиотека
-   не загрузится (экран-стаб покажется вместо падения).
-4. Лаунчер уже умеет действие «Установка» (как на ПК): кнопка «Загрузить образ
-   диска (ISO/RVZ)…» открывает системный пикэр, сохраняет URI с persistable-
-   разрешением и показывает имя/размер файла. Целевая модель: разовый экспорт
-   (`tools/shexport`-аналог внутри приложения) в каталог игры, дальше данные читаются
-   оттуда, а не из ISO. Образ никуда не выгружается. См. `docs/android_local_build.md`
-   о локальной сборке с реальным дампом (публичный CI намеренно stub-only).
-4. Релизная подпись: в `app/build.gradle` не прописана намеренно — keystore хранится
-   вне репозитория; для релизного канала добавить `signingConfig` в release-вариант и
-   соответствующие secrets в CI.
+1. **smoke-stub** — собирает нативный стаб обычным десктопным CMake/gcc и
+   прогоняет self-test (`heroes_stub_test`).
+2. **apk** — JDK 17 + предустановленный Android SDK, `app-debug.apk`
+   через Gradle 8.9 / AGP 8.5.2, юнит-тесты (`:app:testDebugUnitTest`),
+   проверка APK (`aapt2 dump badging`, наличие `.so`, `apksigner verify`,
+   `zipalign -c`). Артефакт `sonic-heroes-stub-debug-apk`.
 
 ## Известные ограничения
 
-- arm64/armv7 ABI не собираются (рекомпиляция x86-64-only).
-- `SH_BOREALIS`/`SH_BOREALIS_UI` (слой Nookery на borealis) в APK не входят — это
-  отдельный трек (`docs/nookery_port.md`), и для Android включится позже.
-- Workflow проверяет **debug** APK. Release-сборка и публикация в Play Store —
-  вне текущего объёма.
-
-## Полный Android-порт движка
-
-Оценка объёма работ, что уже есть под Android (aurora/Dawn/SDL) и поэтапный план
-(Phase 1 smoke → Phase 2 ABI spike → Phase 3 platform → Phase 4 packaging →
-Phase 5 игра на устройстве) — в `docs/android_port_plan.md`.
+- In-app импорт образа (SAF → экспорт на устройстве) не портирован — экспорт
+  `game/` делается на ПК (`tools/shexport`), затем `adb push` (см. скрипты выше).
+- x86_64-ABI движка не существует (по Dawn prebuilt нет; см. docs/android_port_plan.md) —
+  только arm64-v8a.
+- Release-подписи нет намеренно (keystore хранится вне репозитория).
+- `SH_BOREALIS`/`SH_BOREALIS_UI` в APK не входят.
+- Первый запуск может быть медленным: Dawn компилирует pipeline cache в files/PipelineCache*.

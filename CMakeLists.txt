@@ -212,47 +212,54 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h")
 endif()
 if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/main.cpp")
     function(sh_game_exe name)
+        # On Android there is exactly one game target, named `main`, built as a shared
+        # library (libmain.so) that SDLActivity loads. `targets 'main'` in Gradle's
+        # externalNativeBuild refers to this target name.
+        set(_t ${name})
         if(ANDROID)
-            # SDLActivity loads lib/<lib>main.so and calls SDL_main (aurora::main ->
-            # SDL_main.h). The whole engine is a single shared library.
-            add_library(${name} SHARED ${SH_RUNTIME_SOURCES} ${ARGN})
-            set_target_properties(${name} PROPERTIES OUTPUT_NAME main)
+            set(_t main)
+            add_library(main SHARED ${SH_RUNTIME_SOURCES} ${ARGN})
         elseif(WIN32)
             add_executable(${name} WIN32 ${SH_RUNTIME_SOURCES} ${ARGN})
         else()
             add_executable(${name} ${SH_RUNTIME_SOURCES} ${ARGN})
         endif()
-        target_include_directories(${name} PRIVATE runtime/include runtime/src)
+        target_include_directories(${_t} PRIVATE runtime/include runtime/src)
         # Release version (updater.cpp compares it with the latest GitHub release): bump per release.
-        target_compile_definitions(${name} PRIVATE SH_VERSION="0.9.0")
-        target_link_libraries(${name} PRIVATE sh_ppc sh_disc GXRuntime::runtime GXRuntime::aurora zstd::libzstd)
+        target_compile_definitions(${_t} PRIVATE SH_VERSION="0.9.0")
+        if(ANDROID)
+            # sh_disc (nod) has no Android build — disc export happens on the host.
+            target_link_libraries(${_t} PRIVATE sh_ppc GXRuntime::runtime GXRuntime::aurora zstd::libzstd)
+        else()
+            target_link_libraries(${_t} PRIVATE sh_ppc sh_disc GXRuntime::runtime GXRuntime::aurora zstd::libzstd)
+        endif()
         if(SH_BOREALIS)
-            target_link_libraries(${name} PRIVATE heroes_pc)
-            target_compile_definitions(${name} PRIVATE HEROES_HAS_BOREALIS=1)
+            target_link_libraries(${_t} PRIVATE heroes_pc)
+            target_compile_definitions(${_t} PRIVATE HEROES_HAS_BOREALIS=1)
             # RmlUi resources (pc/res) next to the executable, like Nookery.
-            add_custom_command(TARGET ${name} POST_BUILD
+            add_custom_command(TARGET ${_t} POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_directory
-                        "${CMAKE_CURRENT_SOURCE_DIR}/pc/res" "$<TARGET_FILE_DIR:${name}>/res")
+                        "${CMAKE_CURRENT_SOURCE_DIR}/pc/res" "$<TARGET_FILE_DIR:${_t}>/res")
         endif()
         if(WIN32)
-            target_link_libraries(${name} PRIVATE winmm comctl32 comdlg32 gdiplus bcrypt dwmapi dbghelp shell32)
+            target_link_libraries(${_t} PRIVATE winmm comctl32 comdlg32 gdiplus bcrypt dwmapi dbghelp shell32)
         else()
-            target_link_libraries(${name} PRIVATE Threads::Threads ${CMAKE_DL_LIBS} imgui)  # imgui: launcher / update window draw lists
+            target_link_libraries(${_t} PRIVATE Threads::Threads ${CMAKE_DL_LIBS} imgui)  # imgui: launcher / update window draw lists
             if(NOT ANDROID)
                 # Finds its data (game/, mods/, ...) next to the executable; no install step.
-                set_target_properties(${name} PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
+                set_target_properties(${_t} PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
             endif()
         endif()
         if(MSVC)
-            target_compile_options(${name} PRIVATE /arch:AVX2 /Z7)
-            target_link_options(${name} PRIVATE /STACK:16777216 /DEBUG)
+            target_compile_options(${_t} PRIVATE /arch:AVX2 /Z7)
+            target_link_options(${_t} PRIVATE /STACK:16777216 /DEBUG)
         endif()
         if(WIN32)
             # WebGPU runtime (Dawn) and the D3D12 shader compiler ship next to the executable.
             file(GLOB SH_DAWN_DLLS "${CMAKE_BINARY_DIR}/_deps/dawn_prebuilt-src/bin/*.dll")
             foreach(dll ${SH_DAWN_DLLS})
-                add_custom_command(TARGET ${name} POST_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" "$<TARGET_FILE_DIR:${name}>")
+                add_custom_command(TARGET ${_t} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" "$<TARGET_FILE_DIR:${_t}>")
             endforeach()
         endif()
     endfunction()

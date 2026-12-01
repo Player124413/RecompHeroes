@@ -61,3 +61,49 @@ jobs:
           } | sed 's/%/%25/g; s/\r/%0D/g' | while IFS= read -r line; do
                 [ -n "$line" ] && echo "::error::$line"
               done
+
+  engine-fixture-arm64:
+    # Full engine link path under the NDK with a fixture ppc/ tree
+    # (tools/ci_fixtures/ppc_game: empty guest functions — NOT game content).
+    # Builds sh_ppc and links libmain.so (PIC everywhere, static archives into a
+    # shared object), catching packaging/link errors without the real game.
+    name: Engine link path (fixture ppc, arm64-v8a)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Fetch vendored SDL3 (pinned release)
+        run: |
+          set -euo pipefail
+          mkdir -p lib/SDL
+          curl -L --fail --retry 3 "https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.4" \
+            | tar -xz --strip-components=1 -C lib/SDL
+
+      - name: Configure + build engine target for Android (arm64-v8a)
+        run: |
+          set -o pipefail
+          {
+            NDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/27.3.13750724"
+            cmake -S . -B build-android-game -G Ninja \
+              -DCMAKE_SYSTEM_NAME=Android \
+              -DCMAKE_ANDROID_ARCH_ABI=arm64-v8a \
+              -DCMAKE_ANDROID_NDK="$NDK" \
+              -DCMAKE_ANDROID_PLATFORM=android-24 \
+              -DANDROID_PLATFORM_LEVEL=24 \
+              -DCMAKE_ANDROID_STL_TYPE=c++_static \
+              -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DSH_PPC_DIR="$PWD/tools/ci_fixtures/ppc_game" && \
+            ninja -C build-android-game main
+            ls -lh build-android-game/bin/libmain.so 2>/dev/null || find build-android-game -name 'libmain.so' -exec ls -lh {} \;
+          } 2>&1 | tee android-engine-fixture.log
+
+      - name: Dump engine fixture log tail as annotations on failure
+        if: failure()
+        run: |
+          { grep -m8 -E "CMake Error|error:|FAILED|What went wrong" android-engine-fixture.log || true
+            echo "---- tail ----"
+            tail -20 android-engine-fixture.log
+          } | sed 's/%/%25/g; s/\r/%0D/g' | while IFS= read -r line; do
+                [ -n "$line" ] && echo "::error::$line"
+              done
