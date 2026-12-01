@@ -21,7 +21,11 @@ plugins {
 //   -PSH_PPC_DIR=/abs/path/to/ppc (default <repo>/ppc)
 // ---------------------------------------------------------------------------
 def repoRoot = rootDir.parentFile.parentFile
-def ppcDir = (findProperty('SH_PPC_DIR') ?: new File(repoRoot, 'ppc').absolutePath).toString()
+def ppcDirInput = findProperty('SH_PPC_DIR')?.toString()
+def ppcDir = ppcDirInput ? (new File(ppcDirInput).isAbsolute()
+        ? ppcDirInput
+        : new File(repoRoot, ppcDirInput).absolutePath)
+        : new File(repoRoot, 'ppc').absolutePath
 def requestedMode = (findProperty('SH_MODE') ?: 'auto').toString().toLowerCase()
 def ppcConfig = new File(ppcDir, 'ppc_config.h')
 def engineBuild = requestedMode == 'engine' || (requestedMode == 'auto' && ppcConfig.isFile())
