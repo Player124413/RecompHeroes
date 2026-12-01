@@ -221,29 +221,28 @@ FILE* Fopen(const std::filesystem::path& p, const char* mode) { return std::fope
 bool HasEnv(const char* name) { return std::getenv(name) != nullptr; }
 std::filesystem::path PathFromUtf8(const std::string& s) { return std::filesystem::path(s); }
 
-// Shift-JIS FST names -> UTF-8 via SDL's iconv shim (bionic has no iconv).
+// Shift-JIS / CP932 FST names -> UTF-8. SDL_iconv_string performs conversion in one
+// pass and returns NULL on failure (or returns the input unchanged when encoding is
+// unsupported) — in that case keep the raw bytes, which still round-trips ASCII names.
 std::filesystem::path FstName(const std::string& name) {
     bool ascii = true;
     for (unsigned char c : name)
         ascii &= c < 0x80;
     if (ascii)
         return std::filesystem::path(name);
-    SDL_iconv_t cd = SDL_iconv_open("UTF-8", "CP932");
-    if (cd == (SDL_iconv_t)-1)
-        cd = SDL_iconv_open("UTF-8", "SHIFT_JIS");
-    if (cd == (SDL_iconv_t)-1)
-        return std::filesystem::path(name);
-    std::string out(name.size() * 3 + 4, '\0');
-    char* in = const_cast<char*>(name.data());
-    size_t in_left = name.size();
-    char* dst = out.data();
-    size_t out_left = out.size();
-    const size_t r = SDL_iconv(cd, &in, &in_left, &dst, &out_left);
-    SDL_iconv_close(cd);
-    if (r == (size_t)-1)
-        return std::filesystem::path(name);
-    out.resize(out.size() - out_left);
-    return std::filesystem::path(out);
+    auto convert = [&](const char* from) {
+        char* out = SDL_iconv_string("UTF-8", from, name.data(), name.size());
+        if (!out)
+            return std::filesystem::path();
+        std::filesystem::path r(out);
+        SDL_free(out);
+        return r;
+    };
+    if (auto p = convert("CP932"); !p.empty())
+        return p;
+    if (auto p = convert("SHIFT_JIS"); !p.empty())
+        return p;
+    return std::filesystem::path(name);
 }
 
 namespace {
