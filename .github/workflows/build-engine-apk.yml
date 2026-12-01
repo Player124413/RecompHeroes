@@ -2,14 +2,19 @@ name: Engine APK
 
 # Облачная сборка APK с ИГРОЙ из собственного образа владельца.
 #
+# Только workflow_dispatch, только в ПРИВАТНОМ репозитории: первый же шаг
+# завершает workflow до любой сети, если репозиторий публичный — иначе
+# собранный APK (рекомпилированный код игры) был бы публично доступен
+# как артефакт, то есть это было бы распространение образа игры.
+#
 # Поток: ISO/RVZ по прямой ссылке -> tools/shexport -> game/ -> heroesrecomp
 # (ppc/) -> gradle :app:assembleDebug (ENGINE, arm64-v8a) -> артефакт APK.
 # Образ удаляется сразу после экспорта; game/ и ppc/ никуда не коммитятся
 # (и не загружаются как артефакты) — они живут только в ephemeral-раннере.
-# Артефакт хранится 7 дней.
+# Артефакт доступен только участникам репозитория и хранится 7 дней.
 #
 # Примечание про ссылку: она подставляется через env, поэтому не попадает
-# в лог как значение.
+# в лог как значение; в публичном репозитории гвард не даст даже скачать образ.
 
 on:
   workflow_dispatch:
@@ -37,6 +42,19 @@ jobs:
       PPC_DIR: ${{ github.workspace }}/ppc
       DISC_FILE: ${{ github.workspace }}/disc_tmp/game.iso
     steps:
+      # Репозиторий обязан быть приватным: пока он публичный, workflow падает
+      # ДО скачивания образа — иначе artifact APK (рекомпилированный код игры)
+      # был бы публично загружаемым. Репозиторий создаётся пустым приватным
+      # и переносится целиком; видимость проверяется по github.event.repository.private.
+      - name: "Guard: private repository only"
+        run: |
+          if [ "${{ github.event.repository.private }}" != "true" ]; then
+            echo "::error::Этот workflow работает только в приватном репозитории."
+            echo "::error::Settings → General → Danger zone → Change visibility → Make private, затем перезапусти."
+            exit 1
+          fi
+          echo "private repository confirmed — proceeding"
+
       - uses: actions/checkout@v5
 
       - name: Fetch vendored SDL3 (pinned release)
