@@ -910,7 +910,9 @@ static int RunGameImpl() {
         UpdatePreview();
         return 0;
     }
-#ifndef SH_DEBUG_TOOLS
+#if !defined(SH_DEBUG_TOOLS) && !defined(__ANDROID__)
+    // On Android there is no in-place update flow (the APK is managed by the package
+    // manager); the update check would only popen("curl"), which does not exist there.
     if (UpdateCheck(exe_dir))  // updating: this process closes, the update starts the new one
         return 0;
 #endif

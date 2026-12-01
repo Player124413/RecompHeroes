@@ -270,9 +270,12 @@ namespace sh {
 bool RunInstaller(const std::filesystem::path& game_dir) {
     (void)game_dir;
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Sonic Heroes",
-                             "The game is not installed yet. The in-app disc importer is not ported to "
-                             "Android; export game/ on a PC (tools/build-android-local.sh) and copy it "
-                             "into the app private directory. See docs/android_local_build.md.",
+                             "The game is not installed yet. Export game/ on a PC (tools/shexport or "
+                             "the desktop launcher), then push it into the app's files directory, e.g.:\n\n"
+                             "adb push game /data/local/tmp/game\n"
+                             "adb shell run-as com.recompheroes.sonic sh -c 'mkdir -p files && rm -rf files/game && cp -r /data/local/tmp/game files/game'\n"
+                             "adb shell rm -rf /data/local/tmp/game\n\n"
+                             "(debug builds only). See docs/android_local_build.md.",
                              nullptr);
     return false;
 }

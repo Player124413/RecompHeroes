@@ -6,6 +6,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+if(ANDROID)
+    # All static inputs (gxruntime, aurora, SDL3, sh_ppc, sh_runtime) are linked
+    # into libmain.so — arm64 requires -fPIC everywhere.
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
+
 # Directory holding the C++ that HeroesRecomp generated from the user's own main.dol.
 set(SH_PPC_DIR "" CACHE PATH "HeroesRecomp output directory (ppc/)")
 
@@ -137,12 +143,15 @@ if(NOT ANDROID)
 endif()
 
 # ---- HeroesRecomp: static recompiler, Gekko PowerPC -> C++ ----
-add_executable(heroesrecomp
-    recomp/main.cpp
-    recomp/dol.cpp
-    recomp/analysis.cpp
-    recomp/emitter.cpp)
-target_include_directories(heroesrecomp PRIVATE recomp runtime/include)
+# Host tool: generates ppc/ on the developer's machine; never built for Android.
+if(NOT ANDROID)
+    add_executable(heroesrecomp
+        recomp/main.cpp
+        recomp/dol.cpp
+        recomp/analysis.cpp
+        recomp/emitter.cpp)
+    target_include_directories(heroesrecomp PRIVATE recomp runtime/include)
+endif()
 
 # ---- Runtime sources (shared by the game and the Android smoke library) ----
 set(SH_RUNTIME_SOURCES
@@ -203,7 +212,12 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h")
 endif()
 if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/main.cpp")
     function(sh_game_exe name)
-        if(WIN32)
+        if(ANDROID)
+            # SDLActivity loads lib/<lib>main.so and calls SDL_main (aurora::main ->
+            # SDL_main.h). The whole engine is a single shared library.
+            add_library(${name} SHARED ${SH_RUNTIME_SOURCES} ${ARGN})
+            set_target_properties(${name} PROPERTIES OUTPUT_NAME main)
+        elseif(WIN32)
             add_executable(${name} WIN32 ${SH_RUNTIME_SOURCES} ${ARGN})
         else()
             add_executable(${name} ${SH_RUNTIME_SOURCES} ${ARGN})
@@ -224,8 +238,10 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
             target_link_libraries(${name} PRIVATE winmm comctl32 comdlg32 gdiplus bcrypt dwmapi dbghelp shell32)
         else()
             target_link_libraries(${name} PRIVATE Threads::Threads ${CMAKE_DL_LIBS} imgui)  # imgui: launcher / update window draw lists
-            # Finds its data (game/, mods/, ...) next to the executable; no install step.
-            set_target_properties(${name} PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
+            if(NOT ANDROID)
+                # Finds its data (game/, mods/, ...) next to the executable; no install step.
+                set_target_properties(${name} PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
+            endif()
         endif()
         if(MSVC)
             target_compile_options(${name} PRIVATE /arch:AVX2 /Z7)
@@ -245,6 +261,9 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
     # triggers). A separate target, so SonicHeroes.exe never contains them; never packaged.
     # Linux: no picker (--team/--stage or SH_DBG_TEAM / SH_DBG_STAGE), F-keys from SDL.
     option(SH_DEBUG_TOOLS "Also build debugHeroes (testing tools)" ON)
+    if(SH_DEBUG_TOOLS AND ANDROID)
+        set(SH_DEBUG_TOOLS OFF)
+    endif()
     if(SH_DEBUG_TOOLS)
         sh_game_exe(debugHeroes runtime/src/debug_tools.cpp)
         target_compile_definitions(debugHeroes PRIVATE SH_DEBUG_TOOLS=1)

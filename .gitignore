@@ -43,3 +43,10 @@ saves/
 *.wbfs
 /disc/
 /ppc/
+
+# Android (Gradle / AGP) local state
+platforms/android/.gradle/
+platforms/android/local.properties
+platforms/android/**/build/
+platforms/android/.cxx/
+platforms/android/app/.cxx/
