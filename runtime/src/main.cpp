@@ -10,6 +10,28 @@
 #include <cstdlib>
 #include "runtime.h"
 
+#ifdef HEROES_HAS_BOREALIS
+// Nookery-style PC layer (SH_BOREALIS): data folder, config.json settings (bridged into
+// g_settings, config.json authoritative), disc verification. See docs/nookery_port.md.
+#include "heroes/app_info.hpp"
+#include "heroes/cli.hpp"
+#include "heroes/data.hpp"
+#include "heroes/disc.hpp"
+#include "heroes/settings.hpp"
+#include <borealis/io.hpp>
+#include <borealis/log.hpp>
+#endif
+#ifdef HEROES_HAS_BOREALIS_UI
+// RmlUi launcher/settings UI (SH_BOREALIS_UI): needs the new aurora (pad/input APIs).
+#include "heroes/ui/prelaunch.hpp"
+#include "heroes/ui/theme.hpp"
+#include "heroes/ui/ui.hpp"
+#include <aurora/aurora.h>
+#include <aurora/event.h>
+#include <dolphin/gx/GXFrameBuffer.h>
+#include <dolphin/gx/GXStruct.h>
+#endif
+
 #include "ppc_config.h"
 
 extern "C" {
@@ -49,7 +71,11 @@ extern "C" unsigned long dol_aurora_render_tid();
 extern "C" unsigned long dol_aurora_game_tid();
 
 namespace sh {
+#ifndef HEROES_HAS_BOREALIS
+// Without borealis no aurora header is included here, so declare the export directly.
+// With HEROES_HAS_BOREALIS, heroes/settings.hpp pulls in <aurora/aurora.h> (AuroraBackend aurora_get_backend()).
 extern "C" int aurora_get_backend(void);
+#endif
 
 namespace {
 
@@ -598,6 +624,76 @@ static void LinuxWindowIdentity(AuroraBackendConfig& cfg) {
 }
 #endif
 
+#ifdef HEROES_HAS_BOREALIS
+// --disc <image>: verify a disc dump (header inspect, then the XXH3-128 of the reconstructed
+// disc) and exit. Non-interactive: for users checking their dump; the launcher uses the same
+// calls on a worker thread. Progress/cancellation is the prelaunch's business, not ours here.
+static const char* disc_error_label(heroes::disc::ValidationError error) {
+    using enum heroes::disc::ValidationError;
+    switch (error) {
+    case Success: return "OK (dump matches the known Sonic Heroes NTSC-U image)";
+    case IOError: return "I/O error (file missing or unreadable)";
+    case InvalidImage: return "not a valid GameCube disc image";
+    case WrongGame: return "not a Sonic Heroes disc";
+    case WrongVersion: return "unsupported revision (only NTSC-U G9SE8P is supported)";
+    case Canceled: return "canceled";
+    case HashMismatch: return "hash mismatch (the image decodes, but it is not the known dump; "
+                              "the exported game is still validated by its main.dol SHA-1)";
+    default: return "verification failed";
+    }
+}
+
+static int RunDiscVerify(const std::string& image) {
+    std::fprintf(stdout, "Verifying disc image: %s\n", image.c_str());
+    heroes::disc::DiscInfo info{};
+    auto validation = heroes::disc::inspect(image, info);
+    if (validation == heroes::disc::ValidationError::Success) {
+        std::fprintf(stdout, "  game: %s \"%s\" disc %u rev %u\n", info.gameId.c_str(),
+                     info.title.c_str(), info.discNumber, info.revision);
+        heroes::disc::VerificationStatus status{};
+        validation = heroes::disc::verify(image, status, info);
+    }
+    std::fprintf(stdout, "  result: %s\n", disc_error_label(validation));
+    return validation == heroes::disc::ValidationError::Success ? 0 : 1;
+}
+#endif
+
+#ifdef HEROES_HAS_BOREALIS_UI
+// RmlUi prelaunch (SH_BOREALIS_UI): the Nookery launcher, run after the renderer exists and
+// before the exported game/ boots. "Play" boots the exported game/ — the disc image is the
+// install source the launcher verifies; main.dol's SHA-1 check at boot remains authoritative.
+// Never built by default (needs the new aurora); kept in step with Nookery's aurora_main.cpp.
+static bool RunPrelaunch() {
+    borealis::ui::push_document(std::make_unique<heroes::ui::Prelaunch>());
+    bool paused = false;
+    auto& state = heroes::ui::prelaunch_state();
+    while (!state.launchRequested && !state.quitRequested) {
+        const AuroraEvent* event = aurora_update();
+        while (event != nullptr && event->type != AURORA_NONE) {
+            if (event->type == AURORA_EXIT) {
+                state.quitRequested = true;
+            } else if (event->type == AURORA_PAUSED) {
+                paused = true;
+            } else if (event->type == AURORA_UNPAUSED) {
+                paused = false;
+            } else if (event->type == AURORA_SDL_EVENT) {
+                heroes::ui::handle_event(event->sdl);
+            }
+            ++event;
+        }
+        heroes::update_settings();
+        if (state.quitRequested || paused || !aurora_begin_frame()) {
+            continue;
+        }
+        const Rml::Colourb background = heroes::ui::theme::background();
+        GXSetCopyClear({background.red, background.green, background.blue, background.alpha}, 0xFFFFFF);
+        heroes::ui::update();
+        aurora_end_frame();
+    }
+    return state.launchRequested;
+}
+#endif
+
 // --precompile (started hidden by the launcher after installing): opens the renderer only, lets
 // the pipeline thread compile the bundled seed list (initial_pipeline_cache.db) into the GPU
 // shader cache, prints "done total" progress lines on stdout and exits. The first real launch
@@ -685,9 +781,50 @@ static int RunGameImpl() {
     StartSampler();
 #endif
 
+#ifdef HEROES_HAS_BOREALIS
+    // ---- Nookery-style PC layer (SH_BOREALIS, docs/nookery_port.md) ----
+    // Command line first: --user-dir selects the data folder, --disc verifies and exits.
+    // Without HEROES_HAS_BOREALIS the legacy parser below runs unchanged.
+    heroes::cli::CommandLine cli{};
+    {
+        std::vector<char*> cargv;
+        cargv.reserve(args.size());
+        for (const auto& a : args)
+            cargv.push_back(const_cast<char*>(a.c_str()));
+        switch (heroes::cli::parse_command_line(static_cast<int>(cargv.size()), cargv.data(), &cli)) {
+        case heroes::cli::ParseOutcome::Exit:
+            return 0;
+        case heroes::cli::ParseOutcome::Failed:
+            return 2;
+        default:
+            break;
+        }
+    }
+    const borealis::data::Paths borealisPaths = heroes::data::initialize(cli.standard.userDir);
+    const std::string borealisUserPath = borealis::io::fs_path_to_string(borealisPaths.userPath);
+    {
+        borealis::log::Options options{
+            .level = borealis::LogLevel::Info,
+            .fileDirectory = borealisPaths.cachePath / "logs",
+            .filePrefix = "heroes",
+        };
+        borealis::log::init(options);
+    }
+    std::atexit([] { heroes::shutdown_settings(); });
+    if (!cli.discPath.empty())  // --disc <image>: verify the dump and exit
+        return RunDiscVerify(cli.discPath);
+#endif
+
     std::filesystem::path game = exe_dir / "game";
     bool show_launcher = false;  // --launcher: preview the launcher art
     bool update_preview = false;  // --update-preview: the update window alone (debugUpdate on Linux)
+#ifdef HEROES_HAS_BOREALIS
+    const int borealisFramelimit = cli.framelimit;
+    if (!cli.gameDir.empty())
+        game = plat::PathFromUtf8(cli.gameDir);
+    show_launcher = cli.launcher;
+    update_preview = cli.updatePreview;
+#else
     for (size_t i = 1; i < args.size(); i++) {
         const std::string& a = args[i];
         if (a == "--launcher" || a == "--LAUNCHER")
@@ -701,7 +838,33 @@ static int RunGameImpl() {
         } else
             game = plat::PathFromUtf8(a);
     }
+#endif
     SettingsLoad(exe_dir / "SonicHeroes.ini");
+#ifdef HEROES_HAS_BOREALIS
+    // config.json is authoritative: seed g_settings from it, importing the legacy INI once
+    // when the file is missing. Fields the bridge doesn't cover keep their ini values.
+    {
+        std::vector<std::filesystem::path> legacy{exe_dir / "SonicHeroes.ini"};
+        std::error_code ec;
+        if (const auto cwd = std::filesystem::current_path(ec); !ec)
+            legacy.emplace_back(cwd / "SonicHeroes.ini");
+        const auto result = heroes::load_settings(borealisUserPath, legacy);
+        if (result.importedLegacy)
+            Log("settings: imported legacy SonicHeroes.ini into config.json (%s)",
+                borealis::io::fs_path_to_string(result.legacyPath).c_str());
+    }
+    if (borealisFramelimit >= 0) {
+        heroes::set_frame_limit(borealisFramelimit);
+        Log("settings: --framelimit %d stored as config.json video.maxFrameRate", borealisFramelimit);
+    }
+    if (!cli.standard.configOverrides.empty()) {
+        const auto status = heroes::settings().registry.apply_overrides(cli.standard.configOverrides);
+        if (status)
+            Log("settings: %zu --cvar override(s) applied", cli.standard.configOverrides.size());
+        else
+            Log("settings: --cvar override failed: %s", status.message.c_str());
+    }
+#endif
 #if defined(SH_DEBUG_LAUNCHER)
     RunInstaller(game);  // debugLauncher.exe: the launcher only
     return 0;
@@ -798,6 +961,29 @@ static int RunGameImpl() {
     SettingsApplyRenderer();  // after the mods: the PC Settings art picks its HD title by them
     dol_platform_set_guest_address_resolver(ResolveGuest, nullptr);
     dol_platform_pad_init();
+#ifdef HEROES_HAS_BOREALIS
+    // Live config -> runtime bridges (windowMode -> aurora_set_fullscreen, vsync -> aurora_enable_vsync,
+    // every var -> the g_settings bridge). Applied now; subsequent config.json changes propagate.
+    heroes::observe_runtime_settings();
+#endif
+#ifdef HEROES_HAS_BOREALIS_UI
+    // RmlUi launcher (SH_BOREALIS_UI): play, or verify/select the dump. The exported game/ boots on
+    // "Play"; quit exits. The in-game menu bar still needs a per-frame draw hook in the renderer —
+    // until that lands (see docs/nookery_port.md), the UI shuts down when the game boots.
+    if (!heroes::ui::initialize()) {
+        Log("ui: RmlUi initialization failed; booting without the launcher");
+    } else {
+        heroes::ui::ensure_prelaunch_initialized();
+        const bool skip = heroes::settings().backend.skipPrelaunch.get();
+        const bool canLaunch = heroes::ui::prelaunch_state().configuredDiscCanLaunch;
+        bool play = true;
+        if (!(skip && canLaunch))
+            play = RunPrelaunch();
+        heroes::ui::shutdown();
+        if (!play)
+            return 0;
+    }
+#endif
 
     // SH_CARD=<file>: another memory card image (tests: an empty card shows the format dialogs).
     const char* card = std::getenv("SH_CARD");

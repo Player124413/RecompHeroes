@@ -30,3 +30,4 @@ SonicHeroes.ini
 saves/
 !/CMakeLists.txt
 /dist-linux/
+/build-harness/

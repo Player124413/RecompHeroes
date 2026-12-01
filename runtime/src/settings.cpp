@@ -1,6 +1,11 @@
 // User settings (SonicHeroes.ini next to the executable): display mode and renderer options.
 #include "runtime.h"
 
+#ifdef HEROES_HAS_BOREALIS
+// SH_BOREALIS: config.json is authoritative; keep it in step with the pause menu (SettingsSave).
+#include "heroes/settings.hpp"
+#endif
+
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -411,6 +416,9 @@ void SettingsSave() {
     std::ofstream out(g_settings_path, std::ios::binary | std::ios::trunc);
     for (const std::string& l : lines)
         out << l << "\n";
+#ifdef HEROES_HAS_BOREALIS
+    heroes::commit_runtime_settings();  // also flush config.json (pause menu edits are otherwise lost)
+#endif
     Log("settings: saved %s", g_settings_path.string().c_str());
 }
 

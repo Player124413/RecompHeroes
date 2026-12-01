@@ -33,6 +33,84 @@ else()
 endif()
 add_subdirectory(lib/GXRuntime EXCLUDE_FROM_ALL)
 
+# ---- borealis PC layer (Nookery-style launcher/settings, adapted to Heroes) ----
+# Non-UI modules (config/data/disc/cli/log/update/file_select/crash) build
+# against the vendored Aurora fork. The RmlUi launcher UI (SH_BOREALIS_UI)
+# additionally needs the upstream aurora pad/input APIs and is gated off until
+# the fork is upgraded; see docs/nookery_port.md.
+option(SH_BOREALIS "Build the borealis PC layer (config.json, data folder, disc verification)" OFF)
+option(SH_BOREALIS_UI "Build the RmlUi launcher/settings UI (needs new aurora)" OFF)
+if(SH_BOREALIS)
+    set(BOREALIS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(BOREALIS_ENABLE_UI OFF CACHE BOOL "" FORCE)
+    set(BOREALIS_ENABLE_DISC ON CACHE BOOL "" FORCE)
+    set(BOREALIS_ENABLE_UPDATE ON CACHE BOOL "" FORCE)
+    set(BOREALIS_ENABLE_FILE_SELECT ON CACHE BOOL "" FORCE)
+    set(BOREALIS_ENABLE_CRASH ON CACHE BOOL "" FORCE)
+    set(BOREALIS_ENABLE_CONFIG ON CACHE BOOL "" FORCE)
+    set(BOREALIS_ENABLE_DATA ON CACHE BOOL "" FORCE)
+    set(BOREALIS_ENABLE_IO ON CACHE BOOL "" FORCE)
+    set(BOREALIS_ENABLE_CLI ON CACHE BOOL "" FORCE)
+    set(BOREALIS_ENABLE_HTTP ON CACHE BOOL "" FORCE)
+    set(BOREALIS_ENABLE_NET OFF CACHE BOOL "" FORCE)
+    set(BOREALIS_ENABLE_WEBSOCKET OFF CACHE BOOL "" FORCE)
+    set(BOREALIS_ENABLE_DISCORD OFF CACHE BOOL "" FORCE)
+    set(BOREALIS_ENABLE_SENTRY OFF CACHE BOOL "" FORCE)
+    add_subdirectory(extern/borealis EXCLUDE_FROM_ALL)
+
+    add_library(heroes_pc STATIC
+        pc/src/heroes_disc.cpp
+        pc/src/heroes_settings.cpp
+        pc/src/heroes_data.cpp
+        pc/src/heroes_cli.cpp)
+    target_include_directories(heroes_pc PUBLIC pc/include)
+    # Repo root so UI sources can include "lib/GXRuntime/graphics/aurora/lib/window.hpp"
+    # (same internal header Nookery uses as "extern/aurora/lib/window.hpp").
+    # runtime/src for runtime.h (the g_settings bridge).
+    target_include_directories(heroes_pc PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} runtime/src)
+    target_link_libraries(heroes_pc PUBLIC
+        borealis::config borealis::data borealis::disc borealis::cli
+        borealis::log borealis::update borealis::file_select borealis::crash
+        borealis::io borealis::http
+        aurora::core aurora::dvd)
+    if(SH_BOREALIS_UI)
+        # RmlUi launcher/settings UI. Requires the upstream aurora (pad/input/
+        # binding APIs) that the vendored fork does not provide yet.
+        target_sources(heroes_pc PRIVATE
+            pc/src/ui/localization.cpp
+            pc/src/ui/theme.cpp
+            pc/src/ui/ui.cpp
+            pc/src/ui/prelaunch.cpp
+            pc/src/ui/settings.cpp
+            pc/src/ui/menu_bar.cpp
+            pc/src/ui/scrolling_background.cpp
+            pc/src/ui/bool_button.cpp
+            pc/src/ui/number_button.cpp
+            pc/src/ui/adjust_arrows.cpp)
+        target_link_libraries(heroes_pc PUBLIC borealis::ui)
+        target_compile_definitions(heroes_pc PUBLIC HEROES_HAS_BOREALIS_UI=1)
+    endif()
+
+    # disc_hash: print the XXH3-128 of a disc image, to fill the expectedHash placeholders in
+    # pc/src/heroes_disc.cpp (AcceptedDiscs). Only builds when nod is available.
+    if(TARGET nod::nod OR TARGET aurora::dvd)
+        if(TARGET nod::nod)
+            set(_disc_hash_nod nod::nod)
+        else()
+            set(_disc_hash_nod aurora::dvd)
+        endif()
+        if(TARGET xxhash)
+            set(_disc_hash_xxhash xxhash)
+        elseif(TARGET xxHash::xxhash)
+            set(_disc_hash_xxhash xxHash::xxhash)
+        endif()
+        if(_disc_hash_xxhash)
+            add_executable(disc_hash tools/disc_hash.cpp)
+            target_link_libraries(disc_hash PRIVATE ${_disc_hash_nod} ${_disc_hash_xxhash})
+        endif()
+    endif()
+endif()
+
 # ---- Disc export (user's own disc image -> game/) ----
 add_library(sh_disc STATIC common/disc_export.cpp)
 target_include_directories(sh_disc PUBLIC common)
@@ -109,6 +187,14 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
         # Release version (updater.cpp compares it with the latest GitHub release): bump per release.
         target_compile_definitions(${name} PRIVATE SH_VERSION="0.9.0")
         target_link_libraries(${name} PRIVATE sh_ppc sh_disc GXRuntime::runtime GXRuntime::aurora zstd::libzstd)
+        if(SH_BOREALIS)
+            target_link_libraries(${name} PRIVATE heroes_pc)
+            target_compile_definitions(${name} PRIVATE HEROES_HAS_BOREALIS=1)
+            # RmlUi resources (pc/res) next to the executable, like Nookery.
+            add_custom_command(TARGET ${name} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                        "${CMAKE_CURRENT_SOURCE_DIR}/pc/res" "$<TARGET_FILE_DIR:${name}>/res")
+        endif()
         if(WIN32)
             target_link_libraries(${name} PRIVATE winmm comctl32 comdlg32 gdiplus bcrypt dwmapi dbghelp shell32)
         else()
