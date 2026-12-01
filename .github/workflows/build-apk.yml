@@ -69,14 +69,26 @@ jobs:
           echo "::error::Android cmdline-tools not found on this runner"
           exit 1
 
+      # Licenses are accepted in the locate step, so no `yes |` piping here
+      # (it is racy under `pipefail`: yes dies with SIGPIPE once the SDK manager exits).
       - name: Install SDK packages (platform, build-tools, CMake) + NDK if missing
         run: |
-          set -euo pipefail
-          yes | "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1"
-          if [ ! -d "$ANDROID_HOME/ndk" ] || [ -z "$(ls -A "$ANDROID_HOME/ndk" 2>/dev/null)" ]; then
+          set -e
+          ok=0
+          for i in 1 2 3; do
+            if "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1"; then
+              ok=1
+              break
+            fi
+            echo "sdkmanager attempt $i failed; retrying in 5s"
+            sleep 5
+          done
+          [ "$ok" = 1 ] || { echo "::error::sdkmanager could not install the SDK packages"; exit 1; }
+          if [ ! -d "$ANDROID_HOME/ndk" ] || [ -z "$(ls -A "$ANDROID_HOME/ndk" 2>/dev/null || true)" ]; then
             # Best effort: try a couple of known NDK package ids; the runner usually
             # has one preinstalled, and AGP picks whichever is present.
-            yes | "$SDKMANAGER" "ndk;26.1.10909125" || yes | "$SDKMANAGER" "ndk;27.0.12077973" || true
+            "$SDKMANAGER" "ndk;26.1.10909125" || "$SDKMANAGER" "ndk;27.0.12077973" || \
+              echo "::warning::NDK install failed; AGP will try the preinstalled NDK"
           fi
           echo "available NDKs: $(ls "$ANDROID_HOME/ndk" 2>/dev/null || echo none)"
 
