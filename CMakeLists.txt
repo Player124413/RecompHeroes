@@ -11,7 +11,14 @@ set(SH_PPC_DIR "" CACHE PATH "HeroesRecomp output directory (ppc/)")
 
 # ---- Native platform layer: GX renderer (WebGPU -> D3D12/Vulkan), input, audio ----
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
-set(AURORA_ENABLE_DVD ON CACHE BOOL "" FORCE)   # pulls in nod (disc image reader)
+if(ANDROID)
+    # nod has no prebuilt for Android (only win/linux/mac); the in-app disc importer
+    # is Phase 4. The runtime smoke and the game itself do not need DVD on-device:
+    # game/ is exported on the PC and pushed with adb. Turn the nod provider off here.
+    set(AURORA_ENABLE_DVD OFF CACHE BOOL "" FORCE)
+else()
+    set(AURORA_ENABLE_DVD ON CACHE BOOL "" FORCE)   # pulls in nod (disc image reader)
+endif()
 set(AURORA_DAWN_PROVIDER package CACHE STRING "" FORCE)
 set(AURORA_NOD_PROVIDER package CACHE STRING "" FORCE)
 set(AURORA_NOD_LINKAGE static CACHE STRING "" FORCE)
