@@ -86,8 +86,12 @@ jobs:
         run: |
           set -o pipefail
           {
+            # Host tools are headless (shexport/heroesrecomp open no window): skip SDL's
+            # X11/Wayland development-package requirement, documented in SDL's
+            # docs/README-cmake.md ("SDL fails to build without X11 or Wayland support").
             cmake -S . -B build-host -G Ninja \
-              -DCMAKE_BUILD_TYPE=Release && \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DSDL_UNIX_CONSOLE_BUILD=ON && \
             ninja -C build-host shexport heroesrecomp
           } 2>&1 | tee host-tools.log
 
