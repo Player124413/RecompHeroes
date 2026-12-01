@@ -1,15 +1,11 @@
 name: APK
 
-# Builds the Android APK by downloading the game ISO via workflow_dispatch
-# and running the full recompilation pipeline.
+# Stub-only APK pipeline (packaging smoke: gradle -> NDK -> sign -> tests -> artifact).
+# The engine APK with the game is built by build-engine-apk.yml, which refuses to run
+# in a public repository. Public CI intentionally ships no game data.
 
 on:
   workflow_dispatch:
-    inputs:
-      iso_url:
-        description: 'Прямая ссылка на ISO-образ игры (обязательно)'
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -27,17 +23,6 @@ jobs:
         working-directory: platforms/android
     steps:
       - uses: actions/checkout@v5
-
-      - name: Download game ISO
-        env:
-          ISO_URL: ${{ github.event.inputs.iso_url }}
-        run: |
-          set -euo pipefail
-          echo "Downloading ISO from provided URL..."
-          mkdir -p "$GITHUB_WORKSPACE/iso_cache"
-          curl -L --fail --retry 3 -o "$GITHUB_WORKSPACE/iso_cache/game.iso" "$ISO_URL"
-          ls -lh "$GITHUB_WORKSPACE/iso_cache/game.iso"
-          echo "GAME_ISO_PATH=$GITHUB_WORKSPACE/iso_cache/game.iso" >> "$GITHUB_ENV"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -75,7 +60,7 @@ jobs:
       - name: Assemble debug APK
         run: |
           set -o pipefail
-          gradle :app:assembleDebug -PgameIsoPath="$GAME_ISO_PATH" --no-daemon --stacktrace 2>&1 | tee gradle-assemble.log
+          gradle :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-assemble.log
 
       - name: Dump gradle log tail as annotations on failure
         if: failure()
@@ -96,7 +81,7 @@ jobs:
           retention-days: 3
 
       - name: Run unit tests
-        run: gradle :app:testDebugUnitTest -PgameIsoPath="$GAME_ISO_PATH" --no-daemon --stacktrace
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Verify the APK (badging, native lib, signature, alignment)
         env:
