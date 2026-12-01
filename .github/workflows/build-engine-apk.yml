@@ -42,9 +42,18 @@ jobs:
       PPC_DIR: ${{ github.workspace }}/ppc
       DISC_FILE: ${{ github.workspace }}/disc_tmp/game.iso
     steps:
-      # ------------------------------------------------------------------
-      # Гвард: в публичном репозитории сборка игры запрещена (до сети).
-      # ------------------------------------------------------------------
+      # Восстановлено: репозиторий сейчас ПУБЛИЧНЫЙ (isPrivate=false).
+      # Пока видимость не переключена в private (Settings → Danger zone),
+      # workflow не скачивает образ и падает сразу — иначе artifact APK
+      # (рекомпилированный код игры) был бы публично загружаем.
+      - name: "Guard: private repository only"
+        run: |
+          if [ "${{ github.event.repository.private }}" != "true" ]; then
+            echo "::error::Этот workflow работает только в приватном репозитории."
+            echo "::error::Settings → General → Danger zone → Change visibility → Make private, затем перезапусти."
+            exit 1
+          fi
+          echo "private repository confirmed — proceeding"
 
       - uses: actions/checkout@v5
 
