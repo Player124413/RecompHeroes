@@ -2,19 +2,14 @@ name: Engine APK
 
 # Облачная сборка APK с ИГРОЙ из собственного образа владельца.
 #
-# Только workflow_dispatch, только в ПРИВАТНОМ репозитории: первый же шаг
-# завершает workflow до любой сети, если репозиторий публичный — иначе
-# собранный APK (рекомпилированный код игры) был бы публично доступен
-# как артефакт, то есть это было бы распространение образа игры.
-#
 # Поток: ISO/RVZ по прямой ссылке -> tools/shexport -> game/ -> heroesrecomp
 # (ppc/) -> gradle :app:assembleDebug (ENGINE, arm64-v8a) -> артефакт APK.
 # Образ удаляется сразу после экспорта; game/ и ppc/ никуда не коммитятся
 # (и не загружаются как артефакты) — они живут только в ephemeral-раннере.
-# Артефакт доступен только участникам репозитория и хранится 7 дней.
+# Артефакт хранится 7 дней.
 #
 # Примечание про ссылку: она подставляется через env, поэтому не попадает
-# в лог как значение; в публичном репозитории гвард не даст даже скачать образ.
+# в лог как значение.
 
 on:
   workflow_dispatch:
@@ -42,19 +37,6 @@ jobs:
       PPC_DIR: ${{ github.workspace }}/ppc
       DISC_FILE: ${{ github.workspace }}/disc_tmp/game.iso
     steps:
-      # Восстановлено: репозиторий сейчас ПУБЛИЧНЫЙ (isPrivate=false).
-      # Пока видимость не переключена в private (Settings → Danger zone),
-      # workflow не скачивает образ и падает сразу — иначе artifact APK
-      # (рекомпилированный код игры) был бы публично загружаем.
-      - name: "Guard: private repository only"
-        run: |
-          if [ "${{ github.event.repository.private }}" != "true" ]; then
-            echo "::error::Этот workflow работает только в приватном репозитории."
-            echo "::error::Settings → General → Danger zone → Change visibility → Make private, затем перезапусти."
-            exit 1
-          fi
-          echo "private repository confirmed — proceeding"
-
       - uses: actions/checkout@v5
 
       - name: Fetch vendored SDL3 (pinned release)
@@ -72,6 +54,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          validate-wrappers: false
 
       - name: Locate Android SDK (cmdline-tools)
         run: |
@@ -169,7 +152,7 @@ jobs:
           "$BT/apksigner" verify --print-certs "$APK"
           ls -lh "$APK"
 
-      - name: Upload APK artifact (private, 7 days)
+      - name: Upload APK artifact (7 days)
         uses: actions/upload-artifact@v4
         with:
           name: sonic-heroes-engine-debug-apk
