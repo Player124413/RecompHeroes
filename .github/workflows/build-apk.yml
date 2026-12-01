@@ -24,7 +24,7 @@ jobs:
     name: Native stub smoke test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Configure and build the stub (desktop)
         run: cmake -S platforms/android/app/src/main/cpp -B build-smoke -DCMAKE_BUILD_TYPE=Release
@@ -43,7 +43,7 @@ jobs:
       run:
         working-directory: platforms/android
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -51,13 +51,26 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # Google ships the Android cmdline tools only via the SDK; this action just
-      # installs/locates them and sets ANDROID_HOME, it does not build anything.
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # GH-hosted runners ship the Android SDK (cmdline-tools) preinstalled;
+      # locate it instead of relying on a third-party setup action.
+      - name: Locate Android SDK (cmdline-tools) and accept licenses
+        run: |
+          set -euo pipefail
+          for d in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" /usr/local/lib/android/sdk; do
+            if [ -n "$d" ] && [ -x "$d/cmdline-tools/latest/bin/sdkmanager" ]; then
+              echo "ANDROID_HOME=$d" >> "$GITHUB_ENV"
+              echo "ANDROID_SDK_ROOT=$d" >> "$GITHUB_ENV"
+              echo "SDKMANAGER=$d/cmdline-tools/latest/bin/sdkmanager" >> "$GITHUB_ENV"
+              echo "found sdkmanager in $d"
+              yes | "$d/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+              exit 0
+            fi
+          done
+          echo "::error::Android cmdline-tools not found on this runner"
+          exit 1
 
       - name: Install SDK packages (platform, build-tools, NDK, CMake)
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+        run: yes | "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
