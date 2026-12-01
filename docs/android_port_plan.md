@@ -71,12 +71,19 @@ B как целевой ABI для реальных устройств; реше
 
 ## 4. Фазы и критерии приёмки
 
-**Phase 1 — Toolchain smoke (следующая, без образа и без ppc/)**
-- CMake+NDK smoke-таргеты: `aurora::core`, `aurora::dvd`, `gxcore`, runtime POSIX-объекты
-  конфигурируются и собираются под выбранный ABI (ветка `CMAKE_SYSTEM_NAME=Android`
-  рядом с Linux-веткой CMakeLists). `shexport` — тот же ABI (статическая линковка nod
-  на хосте не требуется для smoke).
-- Критерий: новая CI-job `aurora-android-smoke` зелёная; APK остаётся stub-only.
+**Phase 1 — Toolchain smoke (сделано в ветке `arena/90c10965-recompheroes`)**
+- `runtime/src/platform_android.cpp` — Android-вариант платформенного слоя (bionic ≠ glibc:
+  пути через `SDL_GetPrefPath("RecompHeroes", "Sonic Heroes")`, Shift-JIS FST имена через
+  `SDL_iconv_open`, остальное — POSIX как на Linux). Плюс stub-заглушки `RunInstaller` /
+  `UpdateWindow` / `EnsureLinuxShortcuts` (импорт образа и апдейтер — Phase 4).
+- Корневой `CMakeLists.txt`: `ANDROID`-ветка платформенных исходников, защита `-mavx2`
+  только для x86_64, новая цель `sh_runtime` (статическая библиотека; компиляция всего
+  runtime под NDK — реальная проверка, а не Фаза-на-бумаге). Сборка игры по-прежнему
+  только с `SH_PPC_DIR`.
+- CI: новый workflow `.github/workflows/android-port.yml` (`aurora-android-smoke`,
+  push/PR) — скачивает SDL 3.2.16, конфигурирует корневой CMake под NDK arm64-v8a и
+  собирает `sh_runtime`. Сборка stub APK (`build-apk.yml`) остаётся как была.
+- Критерий: job `Runtime smoke (Android arm64-v8a)` зелёная.
 
 **Phase 2 — ABI spike (нужен локальный ppc/ владельца)**
 - Скомпилировать `ppc/ppc_recomp.*.cpp` под x86_64 и/или arm64; убрать/заменить

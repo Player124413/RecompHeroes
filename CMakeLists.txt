@@ -22,14 +22,20 @@ set(FETCHCONTENT_SOURCE_DIR_SDL "${CMAKE_CURRENT_SOURCE_DIR}/lib/SDL" CACHE PATH
 if(MSVC)
     add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/arch:AVX2> $<$<COMPILE_LANGUAGE:C,CXX>:/Z7>)
 else()
-    # Linux (Clang/GCC): AVX2 + FMA like /arch:AVX2, line tables only.
+    # Linux/Android (Clang/GCC): AVX2 + FMA like /arch:AVX2 (x86_64 only), line tables only.
+    set(SH_HAS_AVX2 TRUE)
+    if(ANDROID AND NOT CMAKE_ANDROID_ARCH_ABI STREQUAL "x86_64")
+        set(SH_HAS_AVX2 FALSE)
+    endif()
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         set(SH_LINE_INFO -gline-tables-only)
     else()
         set(SH_LINE_INFO -g1)
     endif()
-    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-mavx2> $<$<COMPILE_LANGUAGE:C,CXX>:-mfma>
-                        "$<$<COMPILE_LANGUAGE:C,CXX>:${SH_LINE_INFO}>")
+    if(SH_HAS_AVX2)
+        add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-mavx2> $<$<COMPILE_LANGUAGE:C,CXX>:-mfma>)
+    endif()
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:${SH_LINE_INFO}>")
 endif()
 add_subdirectory(lib/GXRuntime EXCLUDE_FROM_ALL)
 
@@ -127,6 +133,48 @@ add_executable(heroesrecomp
     recomp/emitter.cpp)
 target_include_directories(heroesrecomp PRIVATE recomp runtime/include)
 
+# ---- Runtime sources (shared by the game and the Android smoke library) ----
+set(SH_RUNTIME_SOURCES
+    runtime/src/main.cpp
+    runtime/src/memory.cpp
+    runtime/src/machine.cpp
+    runtime/src/threads.cpp
+    runtime/src/devices.cpp
+    runtime/src/dvd.cpp
+    runtime/src/dsp.cpp
+    runtime/src/hle.cpp
+    runtime/src/settings.cpp
+    runtime/src/perf.cpp
+    runtime/src/hd_font.cpp
+    runtime/src/button_icons.cpp
+    runtime/src/pad_led.cpp
+    runtime/src/skip_intro.cpp
+    runtime/src/updater.cpp
+    runtime/src/pc_previews.cpp
+    runtime/src/hd_text.cpp
+    runtime/src/debug_watch.cpp
+    runtime/src/options_hex.cpp
+    runtime/src/pause_options.cpp
+    runtime/src/mods.cpp
+    runtime/src/custom_assets.cpp
+    runtime/src/pak.cpp
+    runtime/src/menu_assets.cpp
+    runtime/src/menu_title_font.cpp
+    runtime/src/profiler.cpp)
+if(WIN32)
+    list(APPEND SH_RUNTIME_SOURCES runtime/src/platform_win.cpp runtime/src/installer.cpp runtime/src/update_window.cpp runtime/res/app.rc)
+elseif(ANDROID)
+    # The in-app disc importer (installer_posix) and update window are not ported yet;
+    # platform_android.cpp provides stubs for their entry points (RunInstaller, UpdateWindow,
+    # EnsureLinuxShortcuts). Everything else is shared with Linux.
+    list(APPEND SH_RUNTIME_SOURCES runtime/src/platform_android.cpp)
+    find_package(Threads REQUIRED)
+else()
+    list(APPEND SH_RUNTIME_SOURCES runtime/src/platform_posix.cpp runtime/src/installer_posix.cpp
+         runtime/src/update_window_posix.cpp runtime/src/ui_posix.cpp)
+    find_package(Threads REQUIRED)
+endif()
+
 # ---- The game ----
 if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h")
     file(GLOB SH_PPC_SOURCES CONFIGURE_DEPENDS "${SH_PPC_DIR}/ppc_recomp.*.cpp")
@@ -143,40 +191,6 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h")
 
 endif()
 if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/main.cpp")
-    set(SH_RUNTIME_SOURCES
-        runtime/src/main.cpp
-        runtime/src/memory.cpp
-        runtime/src/machine.cpp
-        runtime/src/threads.cpp
-        runtime/src/devices.cpp
-        runtime/src/dvd.cpp
-        runtime/src/dsp.cpp
-        runtime/src/hle.cpp
-        runtime/src/settings.cpp
-        runtime/src/perf.cpp
-        runtime/src/hd_font.cpp
-        runtime/src/button_icons.cpp
-        runtime/src/pad_led.cpp
-        runtime/src/skip_intro.cpp
-        runtime/src/updater.cpp
-        runtime/src/pc_previews.cpp
-        runtime/src/hd_text.cpp
-        runtime/src/debug_watch.cpp
-        runtime/src/options_hex.cpp
-        runtime/src/pause_options.cpp
-        runtime/src/mods.cpp
-        runtime/src/custom_assets.cpp
-        runtime/src/pak.cpp
-        runtime/src/menu_assets.cpp
-        runtime/src/menu_title_font.cpp
-        runtime/src/profiler.cpp)
-    if(WIN32)
-        list(APPEND SH_RUNTIME_SOURCES runtime/src/platform_win.cpp runtime/src/installer.cpp runtime/src/update_window.cpp runtime/res/app.rc)
-    else()
-        list(APPEND SH_RUNTIME_SOURCES runtime/src/platform_posix.cpp runtime/src/installer_posix.cpp
-             runtime/src/update_window_posix.cpp runtime/src/ui_posix.cpp)
-        find_package(Threads REQUIRED)
-    endif()
     function(sh_game_exe name)
         if(WIN32)
             add_executable(${name} WIN32 ${SH_RUNTIME_SOURCES} ${ARGN})
@@ -241,4 +255,16 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
             target_link_libraries(${ui} PRIVATE sh_disc zstd::libzstd gdiplus dwmapi shell32 comdlg32 bcrypt)
         endforeach()
     endif()
+endif()
+
+# ---- Android: compile-check the whole runtime layer under the NDK -------------
+# The game target only links when SH_PPC_DIR holds a real ppc/ tree, but the
+# runtime must always stay compilable on Android. Built (not linked) on every
+# Android configure; see .github/workflows/build-apk.yml (aurora-android-smoke).
+if(ANDROID)
+    add_library(sh_runtime STATIC ${SH_RUNTIME_SOURCES})
+    target_include_directories(sh_runtime PRIVATE runtime/include runtime/src)
+    target_compile_definitions(sh_runtime PRIVATE SH_VERSION=\"0.9.0\")
+    target_link_libraries(sh_runtime PUBLIC Threads::Threads ${CMAKE_DL_LIBS}
+        GXRuntime::runtime GXRuntime::aurora zstd::libzstd)
 endif()
