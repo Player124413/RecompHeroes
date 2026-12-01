@@ -125,12 +125,16 @@ if(SH_BOREALIS)
 endif()
 
 # ---- Disc export (user's own disc image -> game/) ----
-add_library(sh_disc STATIC common/disc_export.cpp)
-target_include_directories(sh_disc PUBLIC common)
-target_link_libraries(sh_disc PUBLIC aurora::dvd)
+# nod/aurora::dvd do not exist on Android (no prebuilt; in-app importer is Phase 4).
+# The export happens on the host (tools/shexport), never on the device for now.
+if(NOT ANDROID)
+    add_library(sh_disc STATIC common/disc_export.cpp)
+    target_include_directories(sh_disc PUBLIC common)
+    target_link_libraries(sh_disc PUBLIC aurora::dvd)
 
-add_executable(shexport tools/shexport.cpp)
-target_link_libraries(shexport PRIVATE sh_disc)
+    add_executable(shexport tools/shexport.cpp)
+    target_link_libraries(shexport PRIVATE sh_disc)
+endif()
 
 # ---- HeroesRecomp: static recompiler, Gekko PowerPC -> C++ ----
 add_executable(heroesrecomp
