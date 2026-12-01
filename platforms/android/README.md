@@ -74,5 +74,9 @@ adb logcat -s SDL SonicHeroes
 - x86_64-ABI движка не существует (по Dawn prebuilt нет; см. docs/android_port_plan.md) —
   только arm64-v8a.
 - Release-подписи нет намеренно (keystore хранится вне репозитория).
+- Android 15+ на устройствах с 16 KB page size может потребовать отдельной
+  пересборки prebuilt Dawn с `-Wl,--max-page-size=16384`; с флагом сборка сейчас
+  не проходит (линковщик отклоняет prebuilt-архив), поэтому APK нацелен на
+  устройства с 4 KB страницами.
 - `SH_BOREALIS`/`SH_BOREALIS_UI` в APK не входят.
 - Первый запуск может быть медленным: Dawn компилирует pipeline cache в files/PipelineCache*.
