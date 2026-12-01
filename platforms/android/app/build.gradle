@@ -5,6 +5,8 @@ plugins {
 android {
     namespace 'com.recompheroes.sonic'
     compileSdk 34
+    // Pinned to the NDK shipped on the CI runner image (ubuntu-24.04: 27.3.13750724).
+    ndkVersion '27.3.13750724'
 
     defaultConfig {
         applicationId 'com.recompheroes.sonic'
