@@ -93,9 +93,10 @@ jobs:
       - name: Dump gradle log tail as annotations on failure
         if: failure()
         run: |
-          tail -40 gradle-assemble.log \
-            | sed 's/%/%25/g; s/\r/%0D/g' \
-            | while IFS= read -r line; do
+          { grep -m6 -E "What went wrong|FAILURE:|Could not|error:" gradle-assemble.log || true
+            echo "---- tail ----"
+            tail -12 gradle-assemble.log
+          } | sed 's/%/%25/g; s/\r/%0D/g' | while IFS= read -r line; do
                 [ -n "$line" ] && echo "::error::$line"
               done
 

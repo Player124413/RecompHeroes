@@ -20,14 +20,17 @@ android {
         ndk {
             abiFilters 'x86_64'
         }
+    }
 
-        externalNativeBuild {
-            cmake {
-                path file('src/main/cpp/CMakeLists.txt')
-                // Runner image ships SDK CMake 3.31.5 and 4.1.2 (not AGP's default
-                // 3.22.1), so request the one that is actually installed.
-                version '3.31.5'
-            }
+    // NOTE: externalNativeBuild lives at the android level, not inside defaultConfig
+    // (defaultConfig's externalNativeBuild only accepts cFlags/cppFlags/arguments/
+    // abiFilters/targets, not path/version).
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            // Runner image ships SDK CMake 3.31.5 and 4.1.2 (not AGP's default
+            // 3.22.1), so request the one that is actually installed.
+            version '3.31.5'
         }
     }
 
