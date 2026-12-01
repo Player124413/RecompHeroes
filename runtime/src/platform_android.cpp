@@ -1,9 +1,11 @@
 // Android side of the platform layer. See platform.h.
 //
-// bionic is Linux-like: guest memory / fibers / clocks / threads are the POSIX
-// implementation (ucontext is available on Android; deprecated but exported).
+// bionic does NOT implement ucontext (getcontext/makecontext/swapcontext are
+// glibc-only), so fibers are implemented with plain inline assembly (save/restore
+// of the callee-saved registers + stack pointer). Guest memory / clocks / threads
+// are standard Linux-like bionic.
 // Differences from Linux:
-//  - bionic has no iconv(3); SDL3's iconv shim is used instead (SDL ships one).
+//  - bionic has no iconv(3); SDL3's iconv shim (SDL_iconv_*) is used instead.
 //  - There is no meaningful /proc/self/exe for a .so loaded by the app. All paths
 //    (installation, saves, cache, ini) live in the private app directory returned by
 //    SDL_GetPrefPath("RecompHeroes", "Sonic Heroes") — everything the runtime writes
@@ -22,7 +24,6 @@
 #include <pthread.h>
 #include <sys/mman.h>
 #include <time.h>
-#include <ucontext.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -40,10 +41,10 @@ void* Reserve(size_t size) {
 }
 bool Commit(void* p, size_t size) { return mprotect(p, size, PROT_READ | PROT_WRITE) == 0; }
 
-// ---- Fibers: ucontext on an mmap'd stack with a guard page below it.
+// ---- Fibers: context switch on an mmap'd stack with a guard page below it.
 namespace {
 struct Fiber {
-    ucontext_t ctx{};
+    uintptr_t sp = 0;
     void* stack = nullptr;
     size_t stack_size = 0;
     void (*entry)(void*) = nullptr;
@@ -51,12 +52,66 @@ struct Fiber {
 };
 thread_local Fiber* t_current = nullptr;
 constexpr size_t kGuard = 64 * 1024;
+#if defined(__aarch64__)
+constexpr uintptr_t kFrameRegs = 12;  // x19-x28, x29 (fp), x30 (lr)
+#elif defined(__x86_64__)
+constexpr uintptr_t kFrameRegs = 6;   // rbp, rbx, r12-r15
+#else
+#error "Fibers are implemented for aarch64 and x86_64 only"
+#endif
 
-void FiberTrampoline(unsigned lo, unsigned hi) {
-    Fiber* f = reinterpret_cast<Fiber*>((uintptr_t)hi << 32 | lo);
-    f->entry(f->param);
+void sh_fiber_trampoline() {
+    Fiber* f = t_current;
+    if (f && f->entry)
+        f->entry(f->param);
     std::abort();  // fiber entries never return
 }
+
+// sh_fiber_switch(&from->sp, to->sp): saves the callee-saved registers and the stack
+// pointer of the current fiber, switches to the saved stack pointer of `to`, restores
+// its callee-saved registers and returns into it.
+#if defined(__aarch64__)
+__attribute__((naked)) static void sh_fiber_switch(uintptr_t* on_from, uintptr_t to_sp) {
+    __asm__ volatile(
+        "sub sp, sp, #96\n\t"
+        "stp x19, x20, [sp, #0]\n\t"
+        "stp x21, x22, [sp, #16]\n\t"
+        "stp x23, x24, [sp, #32]\n\t"
+        "stp x25, x26, [sp, #48]\n\t"
+        "stp x27, x28, [sp, #64]\n\t"
+        "stp x29, x30, [sp, #80]\n\t"
+        "mov x9, sp\n\t"
+        "str x9, [x0]\n\t"
+        "mov sp, x1\n\t"
+        "ldp x29, x30, [sp, #80]\n\t"
+        "ldp x27, x28, [sp, #64]\n\t"
+        "ldp x25, x26, [sp, #48]\n\t"
+        "ldp x23, x24, [sp, #32]\n\t"
+        "ldp x21, x22, [sp, #16]\n\t"
+        "ldp x19, x20, [sp, #0]\n\t"
+        "add sp, sp, #96\n\t"
+        "ret\n\t");
+}
+#elif defined(__x86_64__)
+__attribute__((naked)) static void sh_fiber_switch(uintptr_t* on_from, uintptr_t to_sp) {
+    __asm__ volatile(
+        "pushq %rbp\n\t"
+        "pushq %rbx\n\t"
+        "pushq %r12\n\t"
+        "pushq %r13\n\t"
+        "pushq %r14\n\t"
+        "pushq %r15\n\t"
+        "movq %rsp, (%rdi)\n\t"
+        "movq %rsi, %rsp\n\t"
+        "popq %r15\n\t"
+        "popq %r14\n\t"
+        "popq %r13\n\t"
+        "popq %r12\n\t"
+        "popq %rbx\n\t"
+        "popq %rbp\n\t"
+        "ret\n\t");
+}
+#endif
 }  // namespace
 
 void* FiberFromThread() {
@@ -77,13 +132,12 @@ void* FiberCreate(size_t stack_size, void (*entry)(void*), void* param) {
     mprotect(f->stack, kGuard, PROT_NONE);
     f->entry = entry;
     f->param = param;
-    getcontext(&f->ctx);
-    f->ctx.uc_stack.ss_sp = static_cast<char*>(f->stack) + kGuard;
-    f->ctx.uc_stack.ss_size = stack_size;
-    f->ctx.uc_link = nullptr;
-    const uintptr_t v = reinterpret_cast<uintptr_t>(f);
-    makecontext(&f->ctx, reinterpret_cast<void (*)()>(FiberTrampoline), 2, (unsigned)(v & 0xFFFFFFFFu),
-                (unsigned)(v >> 32));
+    // Build the initial stack image: a slot holding the trampoline address (popped
+    // by `ret` after the callee-saved registers are restored) plus dummy slots.
+    uintptr_t* top = reinterpret_cast<uintptr_t*>(static_cast<char*>(f->stack) + f->stack_size);
+    *--top = reinterpret_cast<uintptr_t>(&sh_fiber_trampoline);
+    top -= kFrameRegs;
+    f->sp = reinterpret_cast<uintptr_t>(top);
     return f;
 }
 
@@ -91,7 +145,7 @@ void FiberSwitch(void* fiber) {
     Fiber* from = t_current;
     Fiber* to = static_cast<Fiber*>(fiber);
     t_current = to;
-    swapcontext(&from->ctx, &to->ctx);
+    sh_fiber_switch(&from->sp, to->sp);
 }
 
 void FiberDelete(void* fiber) {
@@ -174,10 +228,10 @@ std::filesystem::path FstName(const std::string& name) {
         ascii &= c < 0x80;
     if (ascii)
         return std::filesystem::path(name);
-    iconv_t cd = SDL_iconv_open("UTF-8", "CP932");
-    if (cd == (iconv_t)-1)
+    SDL_iconv_t cd = SDL_iconv_open("UTF-8", "CP932");
+    if (cd == (SDL_iconv_t)-1)
         cd = SDL_iconv_open("UTF-8", "SHIFT_JIS");
-    if (cd == (iconv_t)-1)
+    if (cd == (SDL_iconv_t)-1)
         return std::filesystem::path(name);
     std::string out(name.size() * 3 + 4, '\0');
     char* in = const_cast<char*>(name.data());
