@@ -50,7 +50,12 @@ extern "C" {
 #else
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
+#if !defined(__ANDROID__)
 #include <execinfo.h>
+#else
+#include <unwind.h>
+#include <dlfcn.h>
+#endif
 #include <signal.h>
 #include <strings.h>
 #include <unistd.h>
@@ -177,7 +182,36 @@ bool ResolveGuest(void*, u32 address, u32 size, DolGuestAddressSpace space, DolG
 }
 
 // Call stack of the current thread into the log (abort / terminate: no exception record).
-#ifndef _WIN32
+#if defined(__ANDROID__)
+// bionic's <execinfo.h> does not provide backtrace()/backtrace_symbols();
+// use _Unwind + dladdr instead.
+namespace {
+struct AndroidStackWalk {
+    void** frames;
+    int max;
+    int n;
+};
+_Unwind_Reason_Code AndroidUnwindFrame(struct _Unwind_Context* ctx, void* arg) {
+    auto* walk = static_cast<AndroidStackWalk*>(arg);
+    if (walk->n >= walk->max)
+        return _URC_END_OF_STACK;
+    walk->frames[walk->n++] = reinterpret_cast<void*>(_Unwind_GetIP(ctx));
+    return _URC_NO_REASON;
+}
+}  // namespace
+void LogStack() {
+    void* frames[48];
+    AndroidStackWalk walk{frames, 48, 0};
+    _Unwind_Backtrace(AndroidUnwindFrame, &walk);
+    for (int i = 1; i < walk.n; i++) {
+        Dl_info info{};
+        if (dladdr(frames[i], &info) != 0 && info.dli_sname)
+            Log("  #%d %s (%p)", i - 1, info.dli_sname, frames[i]);
+        else
+            Log("  #%d %p", i - 1, frames[i]);
+    }
+}
+#elif !defined(_WIN32)
 void LogStack() {
     void* frames[48];
     const int n = backtrace(frames, 48);
