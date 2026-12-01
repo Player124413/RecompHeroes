@@ -243,6 +243,9 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
         endif()
         if(WIN32)
             target_link_libraries(${_t} PRIVATE winmm comctl32 comdlg32 gdiplus bcrypt dwmapi dbghelp shell32)
+        elseif(ANDROID)
+            # Android 15+ (16 KB page size) devices: align segments accordingly.
+            target_link_options(${_t} PRIVATE "-Wl,--max-page-size=16384")
         else()
             target_link_libraries(${_t} PRIVATE Threads::Threads ${CMAKE_DL_LIBS} imgui)  # imgui: launcher / update window draw lists
             if(NOT ANDROID)

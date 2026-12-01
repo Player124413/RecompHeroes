@@ -147,6 +147,15 @@ tools\build.cmd SonicHeroes
 
 Run `build\main\bin\SonicHeroes.exe`. `tools\package.ps1` produces a release folder and zip in `dist\`.
 
+### Android
+
+The engine also builds for Android (arm64-v8a): the APK reuses this CMake tree via
+`externalNativeBuild` and packages the game as `libmain.so` (SDLActivity). The game
+data is **not** in the APK — export `game/` on a PC and push it to the device with
+adb. Public CI is stub-only by design. See `platforms/android/README.md` (modes,
+build, adb push), `docs/android_local_build.md` (full local flow with your disc) and
+`tools/build-android-local.sh` / `tools/android-install.sh`.
+
 ## Credits
 
 ### HeroesRecomp
