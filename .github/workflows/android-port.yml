@@ -37,12 +37,24 @@ jobs:
 
       - name: Configure + build runtime for Android (arm64-v8a)
         run: |
-          set -euo pipefail
-          NDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/27.3.13750724"
-          cmake -S . -B build-android -G Ninja \
-            -DCMAKE_SYSTEM_NAME=Android \
-            -DCMAKE_ANDROID_ARCH_ABI=arm64-v8a \
-            -DCMAKE_ANDROID_NDK="$NDK" \
-            -DCMAKE_ANDROID_STL_TYPE=c++_static \
-            -DCMAKE_BUILD_TYPE=Release
-          ninja -C build-android sh_runtime
+          set -o pipefail
+          {
+            NDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/27.3.13750724"
+            cmake -S . -B build-android -G Ninja \
+              -DCMAKE_SYSTEM_NAME=Android \
+              -DCMAKE_ANDROID_ARCH_ABI=arm64-v8a \
+              -DCMAKE_ANDROID_NDK="$NDK" \
+              -DCMAKE_ANDROID_STL_TYPE=c++_static \
+              -DCMAKE_BUILD_TYPE=Release && \
+            ninja -C build-android sh_runtime
+          } 2>&1 | tee android-smoke.log
+
+      - name: Dump Android smoke log tail as annotations on failure
+        if: failure()
+        run: |
+          { grep -m8 -E "CMake Error|error:|FAILED|What went wrong" android-smoke.log || true
+            echo "---- tail ----"
+            tail -20 android-smoke.log
+          } | sed 's/%/%25/g; s/\r/%0D/g' | while IFS= read -r line; do
+                [ -n "$line" ] && echo "::error::$line"
+              done
